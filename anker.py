@@ -121,7 +121,12 @@ def erkenne_schnitte(klein, fps):
         lo, hi = max(1, i - 8), min(n, i + 9)
         fenster = np.concatenate([d[lo:i], d[i + 1:hi]])
         ref = float(np.median(fenster)) if len(fenster) else 0.0
-        if d[i] >= max(10.0, 3.0 * ref + 4.0) and (hd[i] >= 0.10 or d[i] >= 30.0):
+        normal = d[i] >= max(10.0, 3.0 * ref + 4.0) and (hd[i] >= 0.10 or d[i] >= 30.0)
+        # A shared background dilutes both whole-frame scores. Allow a
+        # smaller jump only when the histogram changes AND it stands out
+        # more strongly from the surrounding motion.
+        foreground = hd[i] >= 0.06 and d[i] >= max(6.0, 3.5 * ref + 2.0)
+        if normal or foreground:
             kand.append(i)
     kand.sort(key=lambda i: -d[i])
     abstand = int(math.ceil(MIN_SCHNITT_ABSTAND * fps))
