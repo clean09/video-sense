@@ -17,6 +17,8 @@ import sys
 
 import numpy as np
 
+from erleben import zeit as _zeit
+
 # ---------------------------------------------------------------- Konstanten
 MAX_DAUER_S = 300           # laengere Tonspuren: nur die ersten 5 Minuten (Laufzeit)
 MIN_DAUER_S = 5.0           # kuerzer: keine Musikanalyse
@@ -297,10 +299,6 @@ def analysiere(wav, schnitte, energie, hz, dauer, sprache=None):
         print("Warnung: Vergleich von Bild und Musik fehlgeschlagen: %s" % e, file=sys.stderr)
         musik["vergleich"] = None
     return musik, None
-
-
-def _zeit(t):
-    return "%d:%04.1f" % (int(t // 60), t % 60)
 
 
 def bericht_zeilen(musik, hinweis=None):

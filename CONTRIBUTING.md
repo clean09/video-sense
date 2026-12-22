@@ -31,6 +31,7 @@ The tests generate their own videos, so you need no test files.
 ```bash
 python tests/test_anker.py
 python tests/test_musik.py
+python tests/test_zeit.py
 python tests/test_bewegungsbild.py
 python tests/test_wechselbild.py
 python tests/test_wandern.py

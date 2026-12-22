@@ -28,6 +28,7 @@ jobs:
           set -e
           python tests/test_anker.py
           python tests/test_musik.py
+          python tests/test_zeit.py
           python ab/tests/test_geschmack.py
       # These scripts print scores but have no pass/fail threshold yet:
       # the run only catches crashes. Adding thresholds is a welcome contribution.

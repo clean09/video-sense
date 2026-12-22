@@ -109,7 +109,14 @@ def angaben_zeilen(ordner):
 
 
 def zeit(t):
-    return f"{int(t // 60)}:{t % 60:04.1f}"
+    """Format seconds as m:ss.s, rounding half-to-even to 0.1 s before carrying minutes."""
+    zehntel = round(t * 10)
+    if zehntel == 0:
+        return "0:00.0"
+    vorzeichen = "-" if zehntel < 0 else ""
+    minuten, rest = divmod(abs(zehntel), 600)
+    sekunden, z = divmod(rest, 10)
+    return f"{vorzeichen}{minuten}:{sekunden:02d}.{z}"
 
 
 def passung_zeilen(ton):
