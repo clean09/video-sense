@@ -98,6 +98,31 @@ def lies_klein(video, fps_vorgabe):
 # ----------------------------------------------------------------------------
 # Schnitte
 # ----------------------------------------------------------------------------
+def _foreground_replaced(before, after):
+    """Evidence for a cut on a dominant shared background, not an added overlay."""
+    a = before.astype(np.int16)
+    b = after.astype(np.int16)
+    bg = np.median(a.reshape(-1, 3), axis=0).astype(np.int16)
+    old_fg = np.max(np.abs(a - bg), axis=2) > 24
+    new_fg = np.max(np.abs(b - bg), axis=2) > 24
+    # Restrict the relaxed detector to an actual shared, dominant background.
+    if old_fg.mean() > 0.5 or new_fg.mean() > 0.5 or old_fg.mean() < 0.005:
+        return False
+
+    # A little translation or codec ringing should not count as replacement.
+    # Match old foreground colours within one pixel in the new small frame.
+    h, w = old_fg.shape
+    padded = np.pad(b, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    match = np.zeros_like(old_fg)
+    for dy in range(3):
+        for dx in range(3):
+            diff = np.max(np.abs(a - padded[dy:dy + h, dx:dx + w]), axis=2)
+            match |= diff <= 24
+
+    # Most of the previous foreground must disappear or change its colour.
+    return np.count_nonzero(old_fg & ~match) > 0.6 * np.count_nonzero(old_fg)
+
+
 def erkenne_schnitte(klein, fps):
     """Gibt (Schnitt-Bildindizes, d) zurueck; Index = erstes Bild der neuen Szene."""
     n = len(klein)
@@ -126,7 +151,7 @@ def erkenne_schnitte(klein, fps):
         # smaller jump only when the histogram changes AND it stands out
         # more strongly from the surrounding motion.
         foreground = hd[i] >= 0.06 and d[i] >= max(6.0, 3.5 * ref + 2.0)
-        if normal or foreground:
+        if normal or (foreground and _foreground_replaced(klein[i - 1], klein[i])):
             kand.append(i)
     kand.sort(key=lambda i: -d[i])
     abstand = int(math.ceil(MIN_SCHNITT_ABSTAND * fps))
