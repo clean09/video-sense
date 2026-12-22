@@ -158,7 +158,50 @@ def main():
     for name, muster, u, tr, ga, fl in zeilen:
         print(f"{name:8} {muster:34} {('%.2f' % u) if u is not None else '   -':>8} {tr:9.2f} {ga:8.2f} {fl:8.2f}")
     print("UEBERSICHT:", os.path.join(AUS, "uebersicht.png"))
+    # Mindest-Ueberdeckung je Fall, 0.05 unter den Werten aus dem CI-Lauf auf main
+    # (kreis 0.99, ring 0.88, stern 0.93, pfeil 0.96, katze 0.97, linien 0.67,
+    # nur innen/quer/gleiche Richtung/langsam 0.97, aussen flimmert 0.80, wandert 0.96).
+    # "nichts" hat keine wahre Form und bekommt keine Schwelle.
+    mindest = {
+        ("kreis", "gegenlaeufig"): 0.94,
+        ("ring", "gegenlaeufig"): 0.83,
+        ("stern", "gegenlaeufig"): 0.88,
+        ("pfeil", "gegenlaeufig"): 0.91,
+        ("katze", "gegenlaeufig"): 0.92,
+        ("linien", "gegenlaeufig"): 0.62,
+        ("katze", "nur innen bewegt"): 0.92,
+        ("katze", "quer zueinander"): 0.92,
+        ("katze", "gleiche Richtung, anderes Tempo"): 0.92,
+        ("katze", "aussen flimmert"): 0.75,
+        ("katze", "langsam (8 Pixel/s)"): 0.92,
+        ("katze", "Form wandert"): 0.91,
+    }
+    for name, muster, u, *_ in zeilen:
+        schwelle = mindest.get((name, muster))
+        if schwelle is not None:
+            assert u >= schwelle
+    
 
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
