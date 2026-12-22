@@ -7,6 +7,7 @@ import wave
 import subprocess
 
 import numpy as np
+import cv2
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HIER)
@@ -233,6 +234,46 @@ def main():
     pruefe("Dunkler Hintergrund: genau 3 Schnitte bei 3, 6, 9 s",
            len(zeiten) == 3 and all(abs(a - b) <= 0.1 for a, b in zip(zeiten, (3, 6, 9))),
            str(zeiten))
+
+    # ---- Text and graphic overlays on a constant background are not cuts.
+    # Work directly on the reduced frames used by the detector to isolate the
+    # relaxed threshold; the encoded dark demo above exercises the full path.
+    first = np.full((72, 128, 3), (0, 90, 0), np.uint8)
+    cv2.putText(first, "FIRST", (4, 26), cv2.FONT_HERSHEY_DUPLEX, .65,
+                (238, 238, 238), 1, cv2.LINE_AA)
+    second = first.copy()
+    cv2.putText(second, "SECOND", (4, 56), cv2.FONT_HERSHEY_DUPLEX, .7,
+                (140, 140, 140), 1, cv2.LINE_AA)
+
+    blank = np.zeros_like(first)
+    title = blank.copy()
+    cv2.putText(title, "SECOND", (4, 56), cv2.FONT_HERSHEY_DUPLEX, .65,
+                (140, 140, 140), 1, cv2.LINE_AA)
+
+    sliding = np.full_like(first, (25, 110, 210))
+    cv2.putText(sliding, "FIRST", (4, 26), cv2.FONT_HERSHEY_DUPLEX, .65,
+                (238, 238, 238), 1, cv2.LINE_AA)
+    bars = np.full_like(sliding, (25, 110, 210))
+    cv2.putText(bars, "FIRST", (3, 26), cv2.FONT_HERSHEY_DUPLEX, .65,
+                (238, 238, 238), 1, cv2.LINE_AA)
+    cv2.rectangle(bars, (4, 40), (65, 45), (60, 200, 30), -1)
+    cv2.rectangle(bars, (4, 50), (50, 55), (60, 200, 30), -1)
+
+    # Unlike an overlay, this small foreground is really replaced.
+    square = np.full_like(first, (18, 18, 18))
+    cv2.rectangle(square, (5, 16), (26, 43), (40, 40, 230), -1)
+    circle = np.full_like(first, (18, 18, 18))
+    cv2.circle(circle, (70, 32), 9, (230, 160, 30), -1)
+
+    for name, a, b, expected in (
+        ("Zweite Textzeile", first, second, []),
+        ("Text auf leerem Hintergrund", blank, title, []),
+        ("Textbewegung und neue Balken", sliding, bars, []),
+        ("Vordergrund wirklich ausgetauscht", square, circle, [FPS]),
+    ):
+        frames = np.repeat(np.stack([a, b]), FPS, axis=0)
+        cuts, _ = anker.erkenne_schnitte(frames, FPS)
+        pruefe(name, cuts == expected, str(cuts))
 
     # ---- Passung von Bild und Ton
     def bt(name, blitze, klicks, versatz=0.0, **kw):
