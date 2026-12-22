@@ -26,16 +26,18 @@ DOCS = os.path.join(ROOT, "docs")
 W, H, FPS = 960, 540, 30
 
 
-def demo_clip(path):
+def demo_clip(path, backgrounds=None):
     """12 s: four scenes, each with a different kind of motion, hard cuts on the beat (120 BPM)."""
     stumm = path.replace(".mp4", "_stumm.mp4")
     vw = cv2.VideoWriter(stumm, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
     farben = [(40, 40, 230), (230, 160, 30), (60, 200, 90), (30, 30, 30)]
+    if backgrounds is None:
+        backgrounds = [(18, 18, 18), (70, 40, 20), (25, 25, 60), (235, 235, 235)]
     for k in range(12 * FPS):
         t = k / FPS
         szene = min(int(t // 3), 3)
         u = (t % 3) / 3
-        bild = np.full((H, W, 3), [(18, 18, 18), (70, 40, 20), (25, 25, 60), (235, 235, 235)][szene], np.uint8)
+        bild = np.full((H, W, 3), backgrounds[szene], np.uint8)
         f = farben[szene]
         if szene == 0:                                   # square slides in from the left and stops
             x = int(-200 + 560 * min(1.0, u * 1.6))
