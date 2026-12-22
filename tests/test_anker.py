@@ -223,6 +223,17 @@ def main():
     except FileNotFoundError:
         pruefe("fehlende Datei -> FileNotFoundError", True)
 
+    # ---- Kleine Vordergrundwechsel bei gleichbleibendem dunklem Hintergrund
+    from scripts.make_examples import demo_clip
+    dunkel = os.path.join(AUS, "synth_dunkel.mp4")
+    demo_clip(dunkel, backgrounds=[(18, 18, 18)] * 4)
+    klein, fps, _, _ = anker.lies_klein(dunkel, None)
+    cuts, _ = anker.erkenne_schnitte(klein, fps)
+    zeiten = [c / fps for c in cuts]
+    pruefe("Dunkler Hintergrund: genau 3 Schnitte bei 3, 6, 9 s",
+           len(zeiten) == 3 and all(abs(a - b) <= 0.1 for a, b in zip(zeiten, (3, 6, 9))),
+           str(zeiten))
+
     # ---- Passung von Bild und Ton
     def bt(name, blitze, klicks, versatz=0.0, **kw):
         pf = os.path.join(AUS, name + ".mp4")
