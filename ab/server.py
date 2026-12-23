@@ -112,6 +112,14 @@ def saetze_lesen():
             if isinstance(d, dict) and d.get("clip") and d.get("a") and d.get("b") and (CLIPS / f"{d['clip']}.mp4").exists()]
 
 
+def anzahl_lesen(q):
+    """Liest n aus der Anfrage, begrenzt auf 1 bis 200. None, wenn n keine Zahl ist."""
+    try:
+        return max(1, min(200, int(q.get("n", ["30"])[0])))
+    except ValueError:
+        return None
+
+
 def anhaengen(zeile):
     """Haengt eine Zeile an entscheidungen.jsonl an (sofort, mit flush)."""
     with SPERRE:
@@ -205,7 +213,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/status":
             return self.json_senden(status())
         if p == "/api/runde":
-            n = max(1, min(200, int(q.get("n", ["30"])[0])))
+            n = anzahl_lesen(q)
+            if n is None:
+                return self.json_senden({"fehler": "n muss eine Zahl sein"}, 400)
             modus = q.get("modus", ["clip"])[0]
             if modus == "gemischt":
                 return self.json_senden(gemischte_runde(n))
@@ -243,8 +253,12 @@ class Handler(BaseHTTPRequestHandler):
             wahl = daten.get("wahl")
             if wahl not in ("a", "b", "egal") or not daten.get("a") or not daten.get("b"):
                 return self.json_senden({"fehler": "wahl, a und b noetig"}, 400)
+            try:
+                antwortzeit = int(daten.get("antwortzeit_ms") or 0)
+            except (TypeError, ValueError, OverflowError):
+                return self.json_senden({"fehler": "antwortzeit_ms muss eine Zahl sein"}, 400)
             zeile = {"zeit": jetzt, "modus": modus, "a": str(daten["a"]), "b": str(daten["b"]), "wahl": wahl,
-                     "antwortzeit_ms": int(daten.get("antwortzeit_ms") or 0)}
+                     "antwortzeit_ms": antwortzeit}
             if daten.get("lauf") == "gemischt":
                 zeile["lauf"] = "gemischt"
             if modus == "satz":
