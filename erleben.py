@@ -314,13 +314,14 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
          f" (Szene im Mittel {rh.get('median_dauer', '?')} s, kuerzeste {rh.get('kuerzeste', '?')} s, laengste {rh.get('laengste', '?')} s)"]
     z[6:6] = angaben_zeilen(ordner)
     if ton:
-        sab = ton.get("schnitte_auf_beat") or {}
         if ton.get("tempo_bpm"):
-            z.append(f"- Musik: etwa {ton['tempo_bpm']} BPM, {round(100 * (sab.get('anteil') or 0))} % der Schnitte sitzen auf dem Beat"
-                     + (f". {ton['energie_verlauf']}" if ton.get("energie_verlauf") else ""))
+            zeile = f"- Musik: etwa {ton['tempo_bpm']} BPM"
+            anteil = (ton.get("schnitte_auf_beat") or {}).get("anteil")
+            if anteil is not None:
+                zeile += f", {round(100 * anteil)} % der Schnitte sitzen auf dem Beat"
         else:
-            z.append("- Ton: Tonspur vorhanden, aber stumm oder ohne erkennbaren Beat"
-                     + (f". {ton['energie_verlauf']}" if ton.get("energie_verlauf") else ""))
+            zeile = "- Ton: Tonspur vorhanden, aber stumm oder ohne erkennbaren Beat"
+        z.append(zeile + (f". {ton['energie_verlauf']}" if ton.get("energie_verlauf") else ""))
         z += passung_zeilen(ton)
         z += musik_zeilen(ton)
         gesagt = " ".join(s["text"].strip() for s in ton.get("sprache", []))
