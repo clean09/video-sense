@@ -30,6 +30,7 @@ jobs:
           python tests/test_klang_tonbild.py
           python tests/test_anker.py
           python tests/test_bericht_beat.py
+          python tests/test_erleben_cli.py
           python tests/test_musik.py
           python tests/test_zeit.py
           python ab/tests/test_geschmack.py
