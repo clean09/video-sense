@@ -26,6 +26,14 @@ def kurzname(text):
     return s[:50] or "video"
 
 
+def _leeren_ordner_entfernen(ordner):
+    """Remove a download folder again when a failed download left it empty."""
+    try:
+        ordner.rmdir()
+    except OSError:
+        pass
+
+
 def hole_video(quelle, ausgabe_basis):
     """Gibt (videopfad, ausgabeordner) zurueck. URLs werden mit yt-dlp geladen."""
     if re.match(r"^https?://", quelle):
@@ -34,15 +42,25 @@ def hole_video(quelle, ausgabe_basis):
         ziel = ordner / "quelle.mp4"
         if not ziel.exists():
             if shutil.which("yt-dlp") is None:
+                _leeren_ordner_entfernen(ordner)
                 sys.exit("yt-dlp nicht gefunden (yt-dlp is not installed). Fuer Links bitte installieren "
                          "(pip install yt-dlp, oder https://github.com/yt-dlp/yt-dlp) oder eine Videodatei angeben.")
             print("Lade Video ...")
-            subprocess.run(["yt-dlp", "-q", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
-                            "--merge-output-format", "mp4", "-o", str(ordner / "quelle.%(ext)s"), quelle], check=True)
+            try:
+                subprocess.run(["yt-dlp", "-q", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+                                "--merge-output-format", "mp4", "-o", str(ordner / "quelle.%(ext)s"), quelle],
+                               check=True, capture_output=True)
+            except subprocess.CalledProcessError as e:
+                _leeren_ordner_entfernen(ordner)
+                sys.exit(f"Download fehlgeschlagen (download failed, yt-dlp exit code {e.returncode}): {quelle}")
+            except OSError as e:
+                _leeren_ordner_entfernen(ordner)
+                sys.exit(f"Download fehlgeschlagen (download failed): {quelle} ({e})")
             if not ziel.exists():
                 andere = [p for p in ordner.glob("quelle.*") if p.suffix != ".txt"]
                 if not andere:
-                    sys.exit("Download fehlgeschlagen: keine Videodatei erhalten.")
+                    _leeren_ordner_entfernen(ordner)
+                    sys.exit("Download fehlgeschlagen (download failed): keine Videodatei erhalten.")
                 ziel = andere[0]
         (ordner / "quelle.txt").write_text(quelle, encoding="utf-8")
         hole_angaben(quelle, ordner)
@@ -418,7 +436,19 @@ def main():
 
     from anker import analysiere
     print("Messe Schnitte, Bewegung, Farbe und Ton ...")
-    anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang, musik=not a.ohne_musik)
+    # Keep ffmpeg's own complaints (e.g. "moov atom not found") off stderr so an
+    # unreadable file ends with the one clear error line below.
+    alter_loglevel = os.environ.get("OPENCV_FFMPEG_LOGLEVEL")
+    os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
+    try:
+        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang, musik=not a.ohne_musik)
+    except RuntimeError:
+        sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
+    finally:
+        if alter_loglevel is None:
+            os.environ.pop("OPENCV_FFMPEG_LOGLEVEL", None)
+        else:
+            os.environ["OPENCV_FFMPEG_LOGLEVEL"] = alter_loglevel
     if anker is None:
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
     print(f"Anker fertig nach {time.time() - t0:.0f} s")
