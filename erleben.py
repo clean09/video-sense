@@ -26,6 +26,30 @@ def kurzname(text):
     return s[:50] or "video"
 
 
+def _leeren_ordner_entfernen(ordner):
+    """Remove a download folder again when a failed download left it empty."""
+    try:
+        ordner.rmdir()
+    except OSError:
+        pass
+
+
+def _hat_videospur(video):
+    """True if ffprobe finds a video stream. Checking before OpenCV opens the
+    file keeps ffmpeg's own complaints (e.g. "moov atom not found") off stderr
+    on every platform, so an unreadable file ends with one clear error line.
+    If ffprobe itself cannot run, return True and let the analysis try."""
+    try:
+        aus = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(video)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+    except OSError:
+        return True
+    return "video" in aus.stdout
+
+
 def hole_video(quelle, ausgabe_basis):
     """Gibt (videopfad, ausgabeordner) zurueck. URLs werden mit yt-dlp geladen."""
     if re.match(r"^https?://", quelle):
@@ -34,15 +58,30 @@ def hole_video(quelle, ausgabe_basis):
         ziel = ordner / "quelle.mp4"
         if not ziel.exists():
             if shutil.which("yt-dlp") is None:
+                _leeren_ordner_entfernen(ordner)
                 sys.exit("yt-dlp nicht gefunden (yt-dlp is not installed). Fuer Links bitte installieren "
                          "(pip install yt-dlp, oder https://github.com/yt-dlp/yt-dlp) oder eine Videodatei angeben.")
             print("Lade Video ...")
-            subprocess.run(["yt-dlp", "-q", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
-                            "--merge-output-format", "mp4", "-o", str(ordner / "quelle.%(ext)s"), quelle], check=True)
+            try:
+                subprocess.run(["yt-dlp", "-q", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+                                "--merge-output-format", "mp4", "-o", str(ordner / "quelle.%(ext)s"), quelle],
+                               check=True, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+            except subprocess.CalledProcessError as e:
+                _leeren_ordner_entfernen(ordner)
+                # Keep yt-dlp's own reason (private video, wrong URL, ...) as
+                # the last non-empty line, so the message stays one line.
+                zeilen = [z.strip() for z in (e.stderr or e.output or "").splitlines() if z.strip()]
+                grund = f" - {zeilen[-1][:300]}" if zeilen else ""
+                sys.exit(f"Download fehlgeschlagen (download failed, yt-dlp exit code {e.returncode}): {quelle}{grund}")
+            except OSError as e:
+                _leeren_ordner_entfernen(ordner)
+                sys.exit(f"Download fehlgeschlagen (download failed): {quelle} ({e})")
             if not ziel.exists():
                 andere = [p for p in ordner.glob("quelle.*") if p.suffix != ".txt"]
                 if not andere:
-                    sys.exit("Download fehlgeschlagen: keine Videodatei erhalten.")
+                    _leeren_ordner_entfernen(ordner)
+                    sys.exit("Download fehlgeschlagen (download failed): keine Videodatei erhalten.")
                 ziel = andere[0]
         (ordner / "quelle.txt").write_text(quelle, encoding="utf-8")
         hole_angaben(quelle, ordner)
@@ -417,9 +456,15 @@ def main():
         except Exception:
             pass
 
+    if not _hat_videospur(video):
+        sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
+
     from anker import analysiere
     print("Messe Schnitte, Bewegung, Farbe und Ton ...")
-    anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang, musik=not a.ohne_musik)
+    try:
+        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang, musik=not a.ohne_musik)
+    except RuntimeError:
+        sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
     if anker is None:
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
     print(f"Anker fertig nach {time.time() - t0:.0f} s")
