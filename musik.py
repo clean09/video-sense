@@ -81,7 +81,9 @@ def messe(wav, sprache=None):
         from hoerbild import psychoacoustics as pa, semantics as se
         cfg = pa.FeatureConfig(max_duration=float(MAX_DAUER_S))
         b = se.build_report(pa.extract_features(Path(wav), cfg), cfg)
-        return _kompakt(b, min(dauer, MAX_DAUER_S), sprache), None
+        musik = _kompakt(b, min(dauer, MAX_DAUER_S), sprache)
+        musik["ton_dauer_s"] = _r(dauer, 1)
+        return musik, None
     except Exception as e:  # nie die Analyse abbrechen
         print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
         return None, "Musikanalyse fehlgeschlagen (%s)" % type(e).__name__
@@ -211,6 +213,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
     energie = np.asarray(energie if energie is not None else [], float)
     ab = musik["abschnitte"]
     T = min(float(dauer), float(musik.get("dauer_s") or dauer))
+    schnitte = [t for t in schnitte if 0.0 <= t < T]
     res = {"schwellen": schwellen_text(), "abschnitte": [], "grenzen": None, "bewegung_lautstaerke": None,
            "spitze_hoehepunkt": None}
     # --- je Abschnitt
@@ -308,6 +311,8 @@ def bericht_zeilen(musik, hinweis=None):
     z = []
     ab = musik["abschnitte"]
     z.append("- Musikanalyse (hoerbild): %s BPM, Pulsklarheit %s (0 = kein Puls, 1 = klar)" % (musik.get("tempo_bpm"), musik.get("pulsklarheit")))
+    if (musik.get("ton_dauer_s") or 0) > MAX_DAUER_S:
+        z.append("- Nur die ersten 5 Minuten der Musik wurden analysiert (Tonspur %s s)." % musik["ton_dauer_s"])
     if not musik["zuverlaessig"]:
         z.append("- **Achtung, Musik unzuverlaessig:** " + "; ".join(musik["gruende_unzuverlaessig"])
                  + ". Deshalb keine Aussagen zu Abschnitten, Hoehepunkt, Tonart, Stimmung und kein Vergleich mit dem Bild (Rohdaten stehen in anker.json).")
