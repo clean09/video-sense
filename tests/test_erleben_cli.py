@@ -1,6 +1,6 @@
 """Unreadable files and failed downloads end with one clear error line, no traceback."""
-import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,18 +18,20 @@ class FailedDownloadTest(unittest.TestCase):
     def test_failed_download_exits_cleanly_and_removes_empty_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             basis = Path(tmp)
-            fehler = subprocess.CalledProcessError(3, ["yt-dlp"])
+            fehler = subprocess.CalledProcessError(
+                3, ["yt-dlp"], output="", stderr="WARNING: something\nERROR: Private video\n")
             with mock.patch.object(erleben.shutil, "which", return_value="yt-dlp"), \
                     mock.patch.object(erleben.subprocess, "run", side_effect=fehler):
                 with self.assertRaises(SystemExit) as ctx:
                     erleben.hole_video("http://localhost:1/x.mp4", basis)
             meldung = str(ctx.exception)
             self.assertIn("yt-dlp exit code 3", meldung)
+            self.assertIn("ERROR: Private video", meldung)
             self.assertNotIn("\n", meldung)
             self.assertEqual(list(basis.glob("url-*")), [])
 
 
-@unittest.skipUnless(importlib.util.find_spec("cv2"), "opencv is not installed")
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg/ffprobe not installed")
 class UnreadableFileTest(unittest.TestCase):
     def test_unreadable_files_exit_with_one_error_line(self):
         with tempfile.TemporaryDirectory() as tmp:
