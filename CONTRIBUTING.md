@@ -41,6 +41,7 @@ python tests/test_stufen.py
 python tests/test_strom.py
 python tests/test_hoer.py
 python ab/tests/test_geschmack.py
+python ab/tests/test_clips_schneiden.py
 ```
 
 Except for `test_stufen.py` (too slow for GitHub runners, please run it locally if you change `bewegungsbild.py`), the same tests run automatically on every pull request. `test_anker.py`, `test_musik.py`, `test_klang_tonbild.py` and `test_geschmack.py` check their results; the noise tests print scores but only fail on a crash for now. Adding pass thresholds to them is a good contribution.

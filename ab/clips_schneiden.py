@@ -83,11 +83,24 @@ def clip_id(quelle, start):
 
 
 def clip_schneiden(video, start, laenge, ziel):
+    """Schneidet einen Clip. Unter dem Namen ziel steht nur ein fertiger Clip."""
+    teil = ziel.with_name(f"teil-{ziel.name}")
     vf = "scale='if(gte(iw,ih),min(720,iw),-2)':'if(gte(iw,ih),-2,min(720,ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-t", f"{laenge:.2f}", "-i", str(video),
-         "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
-         "-movflags", "+faststart", str(ziel)], check=True)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-t", f"{laenge:.2f}", "-i", str(video),
+             "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
+             "-movflags", "+faststart", str(teil)], check=True)
+        teil.replace(ziel)
+    finally:
+        teil.unlink(missing_ok=True)
+
+
+def liste_speichern(liste):
+    """Schreibt clips.json erst unter anderem Namen: Ein Abbruch laesst die alte Liste heil."""
+    teil = CLIPS / f"teil-{JSON_DATEI.name}"  # ab/clips/ steht in .gitignore
+    teil.write_text(json.dumps(sorted(liste, key=lambda c: c["id"]), indent=1, ensure_ascii=False), encoding="utf-8")
+    teil.replace(JSON_DATEI)
 
 
 def quellen_sammeln(eingaben):
@@ -136,13 +149,17 @@ def main():
             ziel = CLIPS / f"{cid}.mp4"
             if cid in vorhanden and ziel.exists():
                 continue
-            clip_schneiden(video, s, ende - s, ziel)
+            try:
+                clip_schneiden(video, s, ende - s, ziel)
+            except subprocess.CalledProcessError:
+                print(f"Uebersprungen {video.name}: ffmpeg konnte den Clip ab {s:.1f} s nicht schneiden")
+                break
             liste = [c for c in liste if c["id"] != cid]
             liste.append({"id": cid, "quelle": video.name, "start": round(s, 2), "ende": round(ende, 2)})
             vorhanden.add(cid)
             neu += 1
-    liste.sort(key=lambda c: c["id"])
-    JSON_DATEI.write_text(json.dumps(liste, indent=1, ensure_ascii=False), encoding="utf-8")
+            liste_speichern(liste)  # nach jedem Clip, damit ein Abbruch nichts Fertiges verliert
+    liste_speichern(liste)
     print(f"Fertig: {neu} neue Clips, insgesamt {len(liste)}.")
 
 
