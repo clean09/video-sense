@@ -1,10 +1,10 @@
 """Geschmacksmodell aus A-oder-B-Entscheidungen.
 
 Aufruf:
-    python ab\\geschmack.py trainieren
-    python ab\\geschmack.py bewerten <clip-id oder mp4>
-    python ab\\geschmack.py naechste_paare [n]
-    python ab\\geschmack.py rangliste
+    python ab/geschmack.py trainieren
+    python ab/geschmack.py bewerten <clip-id oder mp4>
+    python ab/geschmack.py naechste_paare [n]
+    python ab/geschmack.py rangliste
 
 Alle Befehle nehmen optional --entscheidungen, --vektoren, --modell-datei (fuer Tests).
 """
@@ -143,7 +143,7 @@ def trainieren(entscheidungen=ENTSCHEIDUNGEN, vektoren=VEKTOREN, modell_datei=MO
     ids, X = vektoren_lesen(vektoren)
     paare, egal = entscheidungen_lesen(entscheidungen)
     if len(ids) == 0:
-        print("Keine Vektoren gefunden. Erst: python ab\\einbetten.py")
+        print("Keine Vektoren gefunden. Erst: python ab/einbetten.py")
         return None
     pos = set(ids)
     brauchbar = [(g, v) for g, v in paare if g in pos and v in pos]
@@ -193,7 +193,7 @@ def werte(daten, X):
 def bewerten(ziel, vektoren=VEKTOREN, modell_datei=MODELL):
     daten = modell_laden(modell_datei)
     if daten is None:
-        print("Noch kein Modell. Erst: python ab\\geschmack.py trainieren")
+        print("Noch kein Modell. Erst: python ab/geschmack.py trainieren")
         return None
     ids, X = vektoren_lesen(vektoren)
     if ziel in ids:
@@ -213,7 +213,7 @@ def bewerten(ziel, vektoren=VEKTOREN, modell_datei=MODELL):
 def rangliste(vektoren=VEKTOREN, modell_datei=MODELL, ausgabe=True):
     daten = modell_laden(modell_datei)
     if daten is None:
-        print("Noch kein Modell. Erst: python ab\\geschmack.py trainieren")
+        print("Noch kein Modell. Erst: python ab/geschmack.py trainieren")
         return []
     ids, X = vektoren_lesen(vektoren)
     w = werte(daten, X)

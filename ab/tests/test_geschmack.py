@@ -1,6 +1,6 @@
 """Test fuer geschmack.py mit synthetischen Entscheidungen (schreibt NICHT in die echte entscheidungen.jsonl).
 
-Aufruf:  python ab\\tests\\test_geschmack.py
+Aufruf:  python ab/tests/test_geschmack.py
 """
 import json
 import sys

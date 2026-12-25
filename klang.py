@@ -7,6 +7,7 @@ geladen; es wird nichts hochgeladen. Alle Stichworte sind geschaetzt.
 """
 import os
 import sys
+import urllib.error
 
 import numpy as np
 
@@ -220,6 +221,15 @@ def gehoert(y, sr):
             daten = json.loads(antwort.read())
         text = (daten["choices"][0]["message"].get("content") or "").strip()
         return (" ".join(text.split()), HOER_MODELL) if text else (None, None)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            # Ollama is running, only the model was never pulled.
+            print("Hinweis: Hoer-Modell '%s' ist in Ollama nicht installiert. "
+                  "Mit 'ollama pull %s' laden; es bleibt bei den Messwerten."
+                  % (HOER_MODELL, HOER_MODELL), file=sys.stderr)
+        else:
+            print("Hinweis: Hoer-Modell nicht erreichbar (%s), es bleibt bei den Messwerten." % e, file=sys.stderr)
+        return None, None
     except Exception as e:
         print("Hinweis: Hoer-Modell nicht erreichbar (%s), es bleibt bei den Messwerten." % e, file=sys.stderr)
         return None, None

@@ -1,6 +1,6 @@
 """Lokaler Webserver fuer die A-oder-B-Oberflaeche (nur 127.0.0.1:8765, nur Standardbibliothek).
 
-Start:  python ab\\server.py     (oeffnet den Browser nicht selbst)
+Start:  python ab/server.py     (oeffnet den Browser nicht selbst)
 """
 import argparse
 import json

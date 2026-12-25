@@ -1,10 +1,10 @@
 """Setzt den Originalton der Quellvideos unter die (stummen) Clips.
 
-Fuer jeden Clip aus clips.json, dessen Quelle unter quellen\fremd\ liegt und eine Tonspur hat,
-entsteht clips_ton\<id>.mp4: Videospur unveraendert aus clips\<id>.mp4, Ton aus start..ende (AAC,
-je 0,08 s Ein- und Ausblendung). Vorhandene Dateien werden uebersprungen; clips\ bleibt unberuehrt.
+Fuer jeden Clip aus clips.json, dessen Quelle unter quellen/fremd/ liegt und eine Tonspur hat,
+entsteht clips_ton/<id>.mp4: Videospur unveraendert aus clips/<id>.mp4, Ton aus start..ende (AAC,
+je 0,08 s Ein- und Ausblendung). Vorhandene Dateien werden uebersprungen; clips/ bleibt unberuehrt.
 
-Start:  python ab\ton_einfuegen.py
+Start:  python ab/ton_einfuegen.py
 """
 import json
 import subprocess

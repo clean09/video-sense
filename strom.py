@@ -128,14 +128,32 @@ def fakten_fuer_clip(anker, a, b):
 FELDER = ["PASSIERT", "BEWEGUNG", "GEFUEHL", "ERINNERT", "IDEE"]
 
 
-def zerlege(text):
+def zerlege_felder(text, felder):
+    """Split a model answer into the named fields.
+
+    Models often wrap field names in markdown bold, as ``**PASSIERT:**`` or
+    ``**PASSIERT**:``; the stars are accepted around the name and the colon,
+    both where a field starts and where the previous one ends.
+    """
+    namen = "|".join(felder)
     aus = {}
-    for i, f in enumerate(FELDER):
-        m = re.search(rf"{f}\s*:\s*(.*?)(?=\n\s*(?:{'|'.join(FELDER)})\s*:|\Z)", text, re.S | re.I)
+    for f in felder:
+        m = re.search(
+            rf"\*{{0,2}}\s*{f}\s*\*{{0,2}}\s*:\s*\*{{0,2}}\s*(.*?)"
+            rf"(?=\n\s*\*{{0,2}}\s*(?:{namen})\s*\*{{0,2}}\s*:|\Z)",
+            text, re.S | re.I)
         aus[f.lower()] = re.sub(r"\s+", " ", m.group(1)).strip(" *") if m else ""
+    return aus
+
+
+def zerlege(text):
+    aus = zerlege_felder(text, FELDER)
     if not any(aus.values()):
         aus["passiert"] = re.sub(r"\s+", " ", text).strip()
     return aus
+
+
+KEIN_SCHNITT_RE = re.compile(r"\b(?:kein(?:e|en)?|ohne)\s+(?:einen\s+)?(?:harte[rn]?\s+)?schnitt(?:e|en)?\b")
 
 
 def widersprueche(e, daten):
@@ -149,9 +167,9 @@ def widersprueche(e, daten):
             and not re.search(r"schnell|ruckartig|pl[oö]tzlich|sto[sß]", t):
         w.append("Modell sagt 'langsam/gleichmaessig', gemessen ist Bewegung, die abbricht und dann stillsteht.")
     if not daten.get("schnitte") and re.search(r"\bschnitt(e|en)?\b|harter wechsel|schneidet", t) \
-            and not re.search(r"kein(e|en)? (harten? )?schnitt|ohne schnitt", t):
+            and not KEIN_SCHNITT_RE.search(t):
         w.append("Modell nennt einen Schnitt, gemessen ist keiner in diesem Clip.")
-    if daten.get("schnitte") and re.search(r"kein(e|en)? (harten? )?schnitt|ohne schnitt", t):
+    if daten.get("schnitte") and KEIN_SCHNITT_RE.search(t):
         w.append(f"Modell sagt 'kein Schnitt', gemessen sind {len(daten['schnitte'])}.")
     return w
 
@@ -236,11 +254,8 @@ def erlebe(video, ausgabe, frage=None, log=print):
         "HANDSCHRIFT: Was macht den Stil dieses Videos aus (Schnitt, Bewegung, Farbe, Schrift).\n"
         + ("ANTWORT: Antwort auf die Frage des Zuschauers.\n" if frage else ""))
     roh = frag(prompt, frames, n / v["dauer"], temperatur=0.5, tokens=450)
-    ganzes = {}
     namen = ["BOGEN", "WENDEPUNKTE", "STIMMUNG", "HANDSCHRIFT", "ANTWORT"]
-    for f in namen:
-        m = re.search(rf"{f}\s*:\s*(.*?)(?=\n\s*(?:{'|'.join(namen)})\s*:|\Z)", roh, re.S | re.I)
-        ganzes[f.lower()] = re.sub(r"\s+", " ", m.group(1)).strip(" *") if m else ""
+    ganzes = zerlege_felder(roh, namen)
     if not any(ganzes.values()):
         ganzes["bogen"] = roh
 
