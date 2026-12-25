@@ -1,11 +1,11 @@
 """Schneidet kurze Clips (2-4 s) aus Videos, bevorzugt rund um harte Schnitte.
 
 Aufruf:
-    python ab\\clips_schneiden.py <video | ordner | url> [...] [--pro-video 6] [--laenge 3.0]
+    python ab/clips_schneiden.py <video | ordner | url> [...] [--pro-video 6] [--laenge 3.0]
 
 - Ordner: alle .mp4/.mov/.mkv/.webm darin.
-- URL: wird mit yt-dlp nach ab\\quellen\\ geladen.
-- Ausgabe: ab\\clips\\<id>.mp4 und ab\\clips.json (wird ergaenzt, keine Dubletten).
+- URL: wird mit yt-dlp nach ab/quellen/ geladen.
+- Ausgabe: ab/clips/<id>.mp4 und ab/clips.json (wird ergaenzt, keine Dubletten).
 """
 import argparse
 import hashlib
