@@ -30,16 +30,22 @@ The tests generate their own videos, so you need no test files.
 
 ```bash
 python tests/test_anker.py
+python tests/test_erleben_cli.py
+python tests/test_erleben_helfer.py
 python tests/test_musik.py
 python tests/test_zeit.py
+python tests/test_klang_tonbild.py
 python tests/test_bewegungsbild.py
 python tests/test_wechselbild.py
 python tests/test_wandern.py
 python tests/test_stufen.py
+python tests/test_strom.py
+python tests/test_hoer.py
 python ab/tests/test_geschmack.py
+python ab/tests/test_clips_schneiden.py
 ```
 
-Except for `test_stufen.py` (too slow for GitHub runners, please run it locally if you change `bewegungsbild.py`), the same tests run automatically on every pull request. `test_anker.py`, `test_musik.py` and `test_geschmack.py` check their results; the noise tests print scores but only fail on a crash for now. Adding pass thresholds to them is a good contribution.
+Except for `test_stufen.py` (too slow for GitHub runners, please run it locally if you change `bewegungsbild.py`), the same tests run automatically on every pull request. `test_anker.py`, `test_musik.py`, `test_klang_tonbild.py` and `test_geschmack.py` check their results; the noise tests print scores but only fail on a crash for now. Adding pass thresholds to them is a good contribution.
 
 ## Where things are
 
