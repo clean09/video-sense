@@ -19,7 +19,13 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - uses: FedericoCarboni/setup-ffmpeg@v3
+      # The action reads the Linux version from a third-party page that is sometimes unreachable.
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        uses: FedericoCarboni/setup-ffmpeg@v3
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Tests with checks
