@@ -36,6 +36,7 @@ jobs:
           python tests/test_klang_tonbild.py
           python tests/test_anker.py
           python tests/test_bericht_beat.py
+          python tests/test_speech_status.py
           python tests/test_erleben_cli.py
           python tests/test_erleben_helfer.py
           python tests/test_output_names.py

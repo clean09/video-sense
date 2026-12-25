@@ -385,8 +385,12 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
         z.append(zeile + (f". {ton['energie_verlauf']}" if ton.get("energie_verlauf") else ""))
         z += passung_zeilen(ton)
         z += musik_zeilen(ton)
-        gesagt = " ".join(s["text"].strip() for s in ton.get("sprache", []))
-        z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}): {gesagt}" if gesagt else "- Sprache: keine erkannt")
+        if ton.get("sprache_aktiv", True):
+            gesagt = " ".join(s["text"].strip() for s in ton.get("sprache", []))
+            if ton.get("sprache_fehler"):
+                z.append(f"- Sprache: Erkennung nicht moeglich ({ton['sprache_fehler']})")
+            else:
+                z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}): {gesagt}" if gesagt else "- Sprache: keine erkannt")
     else:
         z.append("- Ton: keiner")
     z += text_mit_zeiten(ton)

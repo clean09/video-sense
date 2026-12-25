@@ -432,9 +432,9 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
             anteil = tr / len(schnitte)
         else:
             anteil = None
-        sprache_liste, sprache_sprache, woerter = [], None, []
+        sprache_liste, sprache_sprache, woerter, sprache_fehler = [], None, [], None
         if sprache:
-            sprache_liste, sprache_sprache, woerter = erkenne_sprache_woerter(wav)
+            sprache_liste, sprache_sprache, woerter, sprache_fehler = erkenne_sprache_woerter(wav, mit_fehler=True)
         # Passung von Bild und Ton (tonbild.py) und Klang (klang.py); beides darf die Analyse nie abbrechen
         bild_ton, klang_feld = None, None
         ton_ev = None
@@ -469,6 +469,8 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
             "energie_verlauf": verlauf_satz(wert),
             "sprache": sprache_liste,
             "sprache_sprache": sprache_sprache,
+            "sprache_aktiv": sprache,
+            "sprache_fehler": sprache_fehler,
             "woerter": woerter,
             "bild_ton": bild_ton,
             "klang": klang_feld,
@@ -501,8 +503,8 @@ def verlauf_satz(w):
 _WHISPER = {}
 
 
-def erkenne_sprache_woerter(wav):
-    """Gibt (segmente, sprache, woerter): woerter = [{start, ende, wort}] mit Wortzeiten."""
+def erkenne_sprache_woerter(wav, mit_fehler=False):
+    """Gibt Segmente, Sprache und Wortzeiten zurück, optional mit Fehlergrund."""
     try:
         from faster_whisper import WhisperModel
         if "m" not in _WHISPER:
@@ -517,10 +519,12 @@ def erkenne_sprache_woerter(wav):
                     wt = (w.word or "").strip()
                     if wt:
                         woerter.append({"start": r(w.start, 2), "ende": r(w.end, 2), "wort": wt})
-        return liste, (info.language if liste else None), woerter
+        ergebnis = (liste, (info.language if liste else None), woerter)
+        return (*ergebnis, None) if mit_fehler else ergebnis
     except Exception as e:
         print("Warnung: Spracherkennung nicht moeglich: %s" % e, file=sys.stderr)
-        return [], None, []
+        grund = " ".join(str(e).split())[:160] or type(e).__name__
+        return ([], None, [], grund) if mit_fehler else ([], None, [])
 
 
 def erkenne_sprache(wav):
