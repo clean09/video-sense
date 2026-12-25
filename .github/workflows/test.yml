@@ -36,6 +36,7 @@ jobs:
           python tests/test_musik.py
           python tests/test_zeit.py
           python ab/tests/test_geschmack.py
+          python ab/tests/test_clips_schneiden.py
       # These scripts print scores but have no pass/fail threshold yet:
       # the run only catches crashes. Adding thresholds is a welcome contribution.
       # test_stufen.py is left out: it takes over an hour on GitHub runners. Run it locally.
