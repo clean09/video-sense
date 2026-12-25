@@ -98,5 +98,70 @@ class WiderspruecheSchnittTest(unittest.TestCase):
         )
 
 
+class BaueClipsTest(unittest.TestCase):
+    def test_no_cut_inside_10_seconds(self):
+        anker = {"video": {"dauer": 10}, "szenen": [{"ende": 10}]}
+        self.assertEqual(
+            strom.baue_clips(anker),
+            [(0.0, 3.0), (3.0, 6.0), (6.0, 10)],
+        )
+
+    def test_cut_at_2_8_seconds(self):
+        anker = {"video": {"dauer": 8}, "szenen": [{"ende": 2.8}, {"ende": 8}]}
+        self.assertEqual(
+            strom.baue_clips(anker),
+            [(0.0, 2.8), (2.8, 5.8), (5.8, 8)],
+        )
+
+    def test_short_video_under_one_second(self):
+        anker = {"video": {"dauer": 0.8}, "szenen": [{"ende": 0.8}]}
+        self.assertEqual(strom.baue_clips(anker), [(0.0, 0.8)])
+
+    def test_general_rules_for_several_lengths(self):
+        for dauer in [0.8, 2.5, 5.0, 6.5, 10.0, 12.3, 25.0]:
+            with self.subTest(dauer=dauer):
+                clips = strom.baue_clips(
+                    {"video": {"dauer": dauer}, "szenen": [{"ende": dauer}]}
+                )
+                self.assertEqual(clips[0][0], 0.0)
+                self.assertEqual(clips[-1][1], dauer)
+                for start, ende in clips:
+                    self.assertLess(start, ende)
+                    self.assertEqual(round(start, 3), start)
+                    self.assertEqual(round(ende, 3), ende)
+                for (_, ende), (start, _) in zip(clips, clips[1:]):
+                    self.assertEqual(ende, start)
+
+
+class ZielgroesseTest(unittest.TestCase):
+    def test_landscape(self):
+        self.assertEqual(strom.zielgroesse(1920, 1080, 448), (448, 252))
+
+    def test_extreme_aspect_ratio_keeps_minimum_height(self):
+        self.assertEqual(strom.zielgroesse(4000, 2, 448), (448, 2))
+
+
+class StufeTest(unittest.TestCase):
+    WERTE = list(range(10))
+    WORTE = ["first", "second", "third"]
+
+    def test_three_words(self):
+        self.assertEqual(strom.stufe(0, self.WERTE, self.WORTE), "first")
+        self.assertEqual(strom.stufe(4.5, self.WERTE, self.WORTE), "second")
+        self.assertEqual(strom.stufe(9, self.WERTE, self.WORTE), "third")
+
+    def test_none_or_empty_returns_none(self):
+        self.assertIsNone(strom.stufe(None, self.WERTE, self.WORTE))
+        self.assertIsNone(strom.stufe(1, [], self.WORTE))
+
+
+class MittelImFensterTest(unittest.TestCase):
+    def test_average_inside_window(self):
+        self.assertEqual(strom.mittel_im_fenster([1, 2, 3, 4], 2, 0, 1), 1.5)
+
+    def test_window_after_end_returns_none(self):
+        self.assertIsNone(strom.mittel_im_fenster([1, 2, 3, 4], 2, 5, 6))
+
+
 if __name__ == "__main__":
     unittest.main()
