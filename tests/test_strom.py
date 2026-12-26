@@ -12,6 +12,24 @@ GANZES = ["BOGEN", "WENDEPUNKTE", "STIMMUNG", "HANDSCHRIFT", "ANTWORT"]
 
 
 class ZerlegeTest(unittest.TestCase):
+    def test_inline_field_names_are_part_of_their_sentence(self):
+        aus = strom.zerlege(
+            "PASSIERT: Die Grundidee: ein Kreis waechst.\n"
+            "Eine Kamerabewegung: langsam nach links.\n"
+            "  **BEWEGUNG**: Schwenk.\n"
+            "  **IDEE:** Kontrast."
+        )
+        self.assertEqual(
+            aus["passiert"],
+            "Die Grundidee: ein Kreis waechst. Eine Kamerabewegung: langsam nach links.",
+        )
+        self.assertEqual(aus["bewegung"], "Schwenk.")
+        self.assertEqual(aus["idee"], "Kontrast.")
+
+    def test_inline_field_without_its_own_line_stays_missing(self):
+        aus = strom.zerlege("PASSIERT: Die Grundidee: ein Kreis waechst.")
+        self.assertEqual(aus["idee"], "")
+
     def test_plain_field_names(self):
         aus = strom.zerlege(
             "PASSIERT: A ball rolls.\nBEWEGUNG: To the right.\nGEFUEHL: Calm.")
@@ -40,6 +58,13 @@ class ZerlegeTest(unittest.TestCase):
 
 
 class ZerlegeGanzesTest(unittest.TestCase):
+    def test_answer_is_read_from_its_own_line(self):
+        aus = strom.zerlege_felder(
+            "BOGEN: Alles fuehrt zur Antwort: ein Logo.\nANTWORT: Ja.", GANZES
+        )
+        self.assertEqual(aus["bogen"], "Alles fuehrt zur Antwort: ein Logo.")
+        self.assertEqual(aus["antwort"], "Ja.")
+
     def test_plain_field_names(self):
         aus = strom.zerlege_felder(
             "BOGEN: It builds up.\nSTIMMUNG: Quiet.\nANTWORT: Yes.", GANZES)
