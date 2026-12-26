@@ -35,7 +35,8 @@ python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 ## 3. Look (in this order)
 
 1. `bericht.md`: length, cuts, rhythm, BPM, cuts on the beat, speech, scene table. Details on every section: `references/report-guide.md`.
-2. `zeitachse.png`: the motion curve is the video's pulse. Where are bursts and pauses, at what spacing? For videos with few cuts this is the real rhythm.
+2. `gesamtbild.png`: the whole video as one grid of frames at a fixed interval (red edge = first frame after a cut). Look at it first to get the overall arc before the details. `zeitscheibe.png` stacks the middle column of every frame side by side: hard vertical edges are cuts, slanted stripes are motion, the colour drift over the whole video is visible at once.
+   Then `zeitachse.png`: the motion curve is the video's pulse. Where are bursts and pauses, at what spacing? For videos with few cuts this is the real rhythm.
 3. `streifen/szene_XX.jpg`: frame sequence with timestamps. Up to ~30 s of video look at all; beyond that the scenes at peaks and valleys of the curve plus start and end.
 4. For edits: `uebergaenge/schnitt_XX.jpg` (frames right around a cut; the idea of a transition lives there).
 5. `bewegungsbilder/...`: **always look when the frame strips show only noise, grain or a uniform pattern.** Then a shape or text may exist only in the motion. See `references/hidden-shapes.md`.
@@ -69,3 +70,15 @@ Rules:
 - Developed and tested on Windows; macOS/Linux paths are written to work but have had less testing.
 
 Further: `references/hidden-shapes.md`, `references/report-guide.md`, `references/optional-extras.md` (helper model, taste trainer, scrolling reels, tests).
+
+## Clean up at the end
+
+One run leaves 50 to 500 MB of images. After you have written about the video, ask the user in one line whether they still need the output folder (printed as `AUSGABE:` at the end of the run). If not, delete it:
+
+```
+python <ROOT>/scripts/run.py aufraeumen "<output folder>"              # delete everything
+python <ROOT>/scripts/run.py aufraeumen --nur-bilder "<output folder>" # keep bericht.md and anker.json
+python <ROOT>/scripts/run.py aufraeumen                                # list all output folders with size
+```
+
+Only delete after the user said so. It removes only folders that contain `anker.json` or `bericht.md`.

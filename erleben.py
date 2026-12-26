@@ -427,7 +427,9 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
             z.append("")
 
     z += ["## Bilder zum Ansehen", "",
-          f"- Zuerst die Uebersicht: `{ordner / 'zeitachse.png'}`"]
+          f"- Zuerst die Uebersicht: `{ordner / 'zeitachse.png'}`",
+          f"- Das ganze Video auf einen Blick (Bilder in festem Abstand, roter Rand = neue Szene): `{ordner / 'gesamtbild.png'}`",
+          f"- Zeitscheibe (mittlere Spalte jedes Bildes nebeneinander; harte Kanten = Schnitte, schraege Streifen = Bewegung): `{ordner / 'zeitscheibe.png'}`"]
     for unter, text in [("streifen", "Zeitstreifen pro Szene (Ablauf als Bildfolge)"),
                         ("uebergaenge", "Uebergaenge (Bilder direkt um jeden Schnitt)"),
                         ("spuren", "Bewegungsspuren (was sich wohin bewegt hat)")]:
@@ -495,6 +497,11 @@ def main():
     if anker is None:
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
     print(f"Anker fertig nach {time.time() - t0:.0f} s")
+    try:
+        from gesamtbild import gesamtbild
+        gesamtbild(str(video), str(ordner), anker.get("schnitte", []))
+    except Exception as e:
+        print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)
@@ -512,6 +519,18 @@ def main():
     print(f"Fertig nach {time.time() - t0:.0f} s")
     print(f"BERICHT: {bericht}")
     print(f"UEBERSICHT: {ordner / 'zeitachse.png'}")
+    try:
+        from aufraeumen import groesse, loesche, mb
+        print(f"AUSGABE: {ordner} ({mb(groesse(ordner))}). Nicht mehr gebraucht? "
+              f"python aufraeumen.py \"{ordner}\" loescht sie, --nur-bilder behaelt den Bericht.")
+        if sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get("VIDEO_SENSE_NICHT_FRAGEN"):
+            antwort = input("Ausgabe behalten? [J = behalten / n = loeschen / b = nur Bericht behalten] ").strip().lower()
+            if antwort in ("n", "nein", "no"):
+                loesche(ordner)
+            elif antwort in ("b", "bericht"):
+                loesche(ordner, nur_bilder=True)
+    except (EOFError, KeyboardInterrupt):
+        pass
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@
     python scripts/run.py bewegung <video> <outdir> [options]  hidden shapes in noise (bewegungsbild.py)
     python scripts/run.py echt <video> <outdir> <from> <to> [x,y,w,h] [--verlauf]   (tests/auswerten_echt.py)
     python scripts/run.py test                                 self test (tests/test_anker.py)
+    python scripts/run.py aufraeumen [<outdir> ...|--aelter-als DAYS] [--nur-bilder]   list or delete output folders
 
 Uses the venv created by scripts/setup.py (<repo>/.venv or ~/.video-sense/venv).
 Output goes to <repo>/ausgabe/<name>/ (or $VIDEO_SENSE_OUT/<name>/; if the repo is read-only: ~/.video-sense/ausgabe).
@@ -34,7 +35,7 @@ def main():
     if not args or args[0] in ("-h", "--help") and len(args) == 1:
         print(__doc__)
         return
-    sub = {"bewegung": "bewegungsbild.py", "echt": "tests/auswerten_echt.py", "test": "tests/test_anker.py"}
+    sub = {"bewegung": "bewegungsbild.py", "echt": "tests/auswerten_echt.py", "test": "tests/test_anker.py", "aufraeumen": "aufraeumen.py"}
     if args[0] in sub:
         script, rest = ROOT / sub[args[0]], args[1:]
     else:

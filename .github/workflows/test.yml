@@ -45,6 +45,8 @@ jobs:
           python tests/test_hoer.py
           python tests/test_musik.py
           python tests/test_zeit.py
+          python tests/test_aufraeumen.py
+          python tests/test_gesamtbild.py
           python ab/tests/test_geschmack.py
           python ab/tests/test_server.py
           python ab/tests/test_clips_schneiden.py

@@ -1,0 +1,120 @@
+"""Das ganze Video auf einen Blick: in gleich kleine Abschnitte geteilt und nebeneinandergelegt.
+
+Schreibt zwei Bilder:
+  gesamtbild.png   Raster aus Einzelbildern in festem Zeitabstand ueber das ganze Video, mit Zeitstempel;
+                   ein roter Rand links markiert das erste Bild nach einem Schnitt.
+  zeitscheibe.png  aus jedem Bild die mittlere Spalte, alle nebeneinander (links = Anfang, rechts = Ende).
+                   Zeigt Farbe, Schnitte (harte Kanten) und Bewegung (schraege Streifen) des ganzen Videos in einem Bild.
+
+Aufruf:  python gesamtbild.py <video> <ausgabeordner> [--kacheln N]
+"""
+import json
+import os
+import sys
+
+import cv2
+import numpy as np
+
+from scripts.bilddatei import schreibe_bild
+
+SCHRITTE_S = [0.1, 0.2, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 60]
+
+
+def _schritt(dauer, kacheln):
+    """Kleinster runder Zeitabstand, bei dem hoechstens `kacheln` Bilder entstehen."""
+    for s in SCHRITTE_S:
+        if dauer / s <= kacheln:
+            return s
+    return dauer / kacheln
+
+
+def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_breite=240, scheibe_hoehe=360):
+    os.makedirs(ordner, exist_ok=True)
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    dauer = n / fps if n else 0
+    if dauer <= 0:
+        cap.release()
+        return None
+    schritt = _schritt(dauer, kacheln)
+    ziele = list(np.arange(0, dauer, schritt))
+    schnitte = sorted(schnitte or [])
+
+    bilder, zeiten, spalten_scheibe = [], [], []
+    k = 0
+    i_ziel = 0
+    while True:
+        ok, bild = cap.read()          # fortlaufend lesen: genauer und schneller als Springen
+        if not ok:
+            break
+        t = k / fps
+        h, b = bild.shape[:2]
+        spalten_scheibe.append(cv2.resize(bild[:, b // 2:b // 2 + 1], (1, scheibe_hoehe), interpolation=cv2.INTER_AREA))
+        if i_ziel < len(ziele) and t + 0.5 / fps >= ziele[i_ziel]:
+            hk = int(kachel_breite * h / b)
+            bilder.append(cv2.resize(bild, (kachel_breite, hk), interpolation=cv2.INTER_AREA))
+            zeiten.append(t)
+            i_ziel += 1
+        k += 1
+    cap.release()
+    if not bilder:
+        return None
+
+    # Raster
+    hk = bilder[0].shape[0]
+    zeilen = []
+    neu_szene = set()
+    for s in schnitte:
+        for j, t in enumerate(zeiten):
+            if t >= s:
+                neu_szene.add(j)
+                break
+    for j, (bild, t) in enumerate(zip(bilder, zeiten)):
+        kachel = bild.copy()
+        text = f"{int(t // 60)}:{t % 60:04.1f}"
+        cv2.putText(kachel, text, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(kachel, text, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        if j in neu_szene:
+            kachel[:, :5] = (40, 40, 230)
+        zeilen.append(cv2.copyMakeBorder(kachel, 2, 2, 2, 2, cv2.BORDER_CONSTANT, value=(20, 20, 20)))
+    leer = np.full_like(zeilen[0], 20)
+    while len(zeilen) % spalten:
+        zeilen.append(leer)
+    raster = np.vstack([np.hstack(zeilen[r:r + spalten]) for r in range(0, len(zeilen), spalten)])
+    kopf = np.full((36, raster.shape[1], 3), 20, np.uint8)
+    cv2.putText(kopf, f"{os.path.basename(str(video))}  {dauer:.1f} s  |  ein Bild alle {schritt:g} s  |  "
+                f"{len(bilder)} Bilder  |  roter Rand = erstes Bild nach einem Schnitt",
+                (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (235, 235, 235), 1, cv2.LINE_AA)
+    pfad_raster = os.path.join(ordner, "gesamtbild.png")
+    schreibe_bild(pfad_raster, np.vstack([kopf, raster]))
+
+    # Zeitscheibe: auf hoechstens 2400 px Breite bringen, Schnitte als rote Striche oben
+    scheibe = np.hstack(spalten_scheibe)
+    breite = min(2400, max(600, scheibe.shape[1]))
+    scheibe = cv2.resize(scheibe, (breite, scheibe_hoehe), interpolation=cv2.INTER_AREA)
+    leiste = np.full((40, breite, 3), 20, np.uint8)
+    for s in schnitte:
+        x = int(s / dauer * (breite - 1))
+        leiste[24:40, max(0, x - 1):x + 2] = (40, 40, 230)
+    marke = _schritt(dauer, 12)
+    for t in np.arange(0, dauer, marke):
+        x = int(t / dauer * (breite - 1))
+        leiste[18:24, x] = (200, 200, 200)
+        cv2.putText(leiste, f"{t:g}s", (x + 3, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1, cv2.LINE_AA)
+    pfad_scheibe = os.path.join(ordner, "zeitscheibe.png")
+    schreibe_bild(pfad_scheibe, np.vstack([leiste, scheibe]))
+    return {"bilder": len(bilder), "schritt_s": schritt, "gesamtbild": pfad_raster, "zeitscheibe": pfad_scheibe}
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if len(a) < 2:
+        print(__doc__)
+        sys.exit(1)
+    kach = int(a[a.index("--kacheln") + 1]) if "--kacheln" in a else 80
+    anker_datei = os.path.join(a[1], "anker.json")
+    sch = []
+    if os.path.exists(anker_datei):
+        sch = [s["zeit"] if isinstance(s, dict) else s for s in json.load(open(anker_datei, encoding="utf-8")).get("schnitte", [])]
+    print(gesamtbild(a[0], a[1], sch, kacheln=kach))
