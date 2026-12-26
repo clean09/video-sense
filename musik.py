@@ -81,7 +81,9 @@ def messe(wav, sprache=None):
         from hoerbild import psychoacoustics as pa, semantics as se
         cfg = pa.FeatureConfig(max_duration=float(MAX_DAUER_S))
         b = se.build_report(pa.extract_features(Path(wav), cfg), cfg)
-        return _kompakt(b, min(dauer, MAX_DAUER_S), sprache), None
+        musik = _kompakt(b, min(dauer, MAX_DAUER_S), sprache)
+        musik["ton_dauer_s"] = _r(dauer, 1)
+        return musik, None
     except Exception as e:  # nie die Analyse abbrechen
         print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
         return None, "Musikanalyse fehlgeschlagen (%s)" % type(e).__name__
@@ -154,7 +156,7 @@ def _kompakt(b, dauer, sprache):
                   "vortrag": gs.get("vortragsart")}
     kurve = [_r(v, 1) for v in (ku.get("lautheit_dbfs") or [])]
     ereignisse = [{"zeit_s": _r(e.get("zeit_s")), "typ": e.get("typ"), "beschreibung": e.get("beschreibung")}
-                  for e in (b.get("ereignisse") or [])[:6]]
+                  for e in (b.get("ereignisse") or [])[:12]]
     return {
         "dauer_s": _r(dauer, 1),
         "zuverlaessig": zuverlaessig,
@@ -211,6 +213,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
     energie = np.asarray(energie if energie is not None else [], float)
     ab = musik["abschnitte"]
     T = min(float(dauer), float(musik.get("dauer_s") or dauer))
+    schnitte = [t for t in schnitte if 0.0 <= t < T]
     res = {"schwellen": schwellen_text(), "abschnitte": [], "grenzen": None, "bewegung_lautstaerke": None,
            "spitze_hoehepunkt": None}
     # --- je Abschnitt
@@ -269,6 +272,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
             bl.update({"korrelation": _r(k), "z": _r(z)})
             bl["einschaetzung"] = ("gleichlaufend" if k >= KORR_MIN and z >= KORR_Z else
                                    "gegenlaeufig" if k <= -KORR_MIN and z <= -KORR_Z else "kein klarer Zusammenhang")
+    res["wendepunkte"] = wendepunkte(musik, schnitte, T)
     # --- Bewegungsspitze gegen Hoehepunkt
     h = musik.get("hoehepunkt")
     sp = {"einschaetzung": "zu wenig Daten"}
@@ -284,6 +288,37 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
     elif h and not h.get("aussagekraeftig"):
         sp["grund"] = "kein echter musikalischer Hoehepunkt"
     return res
+
+
+WENDE_TYPEN = ("Einsatz/Drop", "Break/Rückzug")
+
+
+def wendepunkte(musik, schnitte, T):
+    """Jeder musikalische Wendepunkt einzeln (Abschnittsgrenze, Einsatz/Drop, Break) mit dem naechsten Schnitt.
+    Rechnet auch bei kurzen Reels, wo der Zufallsvergleich der Grenzen zu wenig Daten hat. Zufall: Anteil der Dauer,
+    der innerhalb der Toleranz um irgendeinen Schnitt liegt (so oft traefe eine beliebige Stelle einen Schnitt)."""
+    tol = _toleranz(musik.get("tempo_bpm"))
+    punkte = [(a["start"], "Abschnittswechsel") for a in musik["abschnitte"][1:]]
+    punkte += [(e["zeit_s"], e["typ"]) for e in musik.get("ereignisse") or [] if e.get("typ") in WENDE_TYPEN]
+    punkte = sorted((float(t), typ) for t, typ in punkte if t is not None and tol <= t < T - tol)
+    zusammen = []                                   # Abschnittswechsel und Einsatz an fast gleicher Stelle: eine Stelle
+    for t, typ in punkte:
+        if zusammen and t - zusammen[-1]["zeit_s"] <= tol:
+            zusammen[-1]["typ"] += " + " + typ
+            continue
+        zusammen.append({"zeit_s": _r(t), "typ": typ})
+    s = np.asarray(schnitte, float)
+    for p in zusammen:
+        if len(s):
+            i = int(np.argmin(np.abs(s - p["zeit_s"])))
+            p["schnitt_s"], p["abstand_s"] = _r(s[i]), _r(s[i] - p["zeit_s"])
+            p["treffer"] = bool(abs(s[i] - p["zeit_s"]) <= tol)
+        else:
+            p["schnitt_s"], p["abstand_s"], p["treffer"] = None, None, False
+    raster = np.arange(0.0, T, 0.01)
+    zufall = float((np.abs(raster[:, None] - s[None, :]).min(axis=1) <= tol).mean()) if len(s) and len(raster) else 0.0
+    return {"toleranz_s": _r(tol), "zufall_anteil": _r(zufall, 3), "punkte": zusammen,
+            "treffer": int(sum(p["treffer"] for p in zusammen))}
 
 
 # ---------------------------------------------------------------- Gesamt
@@ -308,6 +343,8 @@ def bericht_zeilen(musik, hinweis=None):
     z = []
     ab = musik["abschnitte"]
     z.append("- Musikanalyse (hoerbild): %s BPM, Pulsklarheit %s (0 = kein Puls, 1 = klar)" % (musik.get("tempo_bpm"), musik.get("pulsklarheit")))
+    if (musik.get("ton_dauer_s") or 0) > MAX_DAUER_S:
+        z.append("- Nur die ersten 5 Minuten der Musik wurden analysiert (Tonspur %s s)." % musik["ton_dauer_s"])
     if not musik["zuverlaessig"]:
         z.append("- **Achtung, Musik unzuverlaessig:** " + "; ".join(musik["gruende_unzuverlaessig"])
                  + ". Deshalb keine Aussagen zu Abschnitten, Hoehepunkt, Tonart, Stimmung und kein Vergleich mit dem Bild (Rohdaten stehen in anker.json).")
@@ -353,6 +390,22 @@ def bericht_zeilen(musik, hinweis=None):
             z.append("- Schnitte an Abschnittsgrenzen: **%s** - %d von %d Schnitten liegen innerhalb %.2f s einer der %d Grenzen (%d %%), "
                      "Zufall waeren %d %% (z = %s)" % (g["einschaetzung"], g["treffer"], g["schnitte"], g["toleranz_s"], g["grenzen"],
                                                       round(100 * g["anteil"]), round(100 * g["zufall_anteil"]), g["z"]))
+        w = v.get("wendepunkte")
+        if w and w["punkte"]:
+            teile = []
+            for p in w["punkte"]:
+                if p["schnitt_s"] is None:
+                    teile.append("%s %s: kein Schnitt" % (_zeit(p["zeit_s"]), p["typ"]))
+                else:
+                    teile.append("%s %s: %s (naechster Schnitt %s, %+.2f s)" % (
+                        _zeit(p["zeit_s"]), p["typ"], "**Schnitt**" if p["treffer"] else "kein Schnitt",
+                        _zeit(p["schnitt_s"]), p["abstand_s"]))
+            z.append("- Musikalische Wendepunkte einzeln (Schnitt zaehlt innerhalb %.2f s): %s" % (w["toleranz_s"], "; ".join(teile)))
+            z.append("  - %d von %d getroffen. Bei dieser Schnittdichte laege an %d %% aller Stellen zufaellig ein Schnitt so nah; "
+                     "erst deutlich mehr Treffer als das spricht fuer Absicht, einzelne Treffer beweisen nichts" % (
+                         w["treffer"], len(w["punkte"]), round(100 * w["zufall_anteil"])))
+        elif w:
+            z.append("- Musikalische Wendepunkte: keine (ein durchgehender Teil ohne Einsatz, Drop oder Break)")
         b = v["bewegung_lautstaerke"]
         if b["korrelation"] is None:
             z.append("- Bewegung und Lautstaerke: zu wenig Daten")

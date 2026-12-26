@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 from scripts.setup import ffmpeg_problem
@@ -22,11 +23,56 @@ sys.path.insert(0, str(PROJEKT))
 
 
 def kurzname(text):
-    s = re.sub(r"[^a-zA-Z0-9]+", "-", text).strip("-").lower()
+    text = unicodedata.normalize("NFC", text)
+    s = re.sub(r"[\W_]+", "-", text, flags=re.UNICODE).strip("-").lower()
     return s[:50] or "video"
 
 
-def hole_video(quelle, ausgabe_basis):
+def _leeren_ordner_entfernen(ordner):
+    """Remove a download folder again when a failed download left it empty."""
+    try:
+        ordner.rmdir()
+    except OSError:
+        pass
+
+
+def _hat_videospur(video):
+    """True if ffprobe finds a video stream. Checking before OpenCV opens the
+    file keeps ffmpeg's own complaints (e.g. "moov atom not found") off stderr
+    on every platform, so an unreadable file ends with one clear error line.
+    If ffprobe itself cannot run, return True and let the analysis try."""
+    try:
+        aus = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(video)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+    except OSError:
+        return True
+    return "video" in aus.stdout
+
+
+def _lokaler_ordner(pfad, basis):
+    """Reuse a report for the same file and separate colliding source paths."""
+    quelle = os.path.normcase(os.path.realpath(pfad))
+    name = kurzname(pfad.stem)
+    digest = hashlib.sha1(quelle.encode("utf-8")).hexdigest()
+    for kandidat in (basis / name, basis / f"{name}-{digest[:10]}", basis / f"{name}-{digest}"):
+        bericht = kandidat / "anker.json"
+        if not bericht.exists():
+            return kandidat
+        try:
+            vorhanden = json.loads(bericht.read_text(encoding="utf-8"))["video"]["pfad"]
+            if not isinstance(vorhanden, str) or not vorhanden:
+                raise ValueError("missing source path")
+        except (OSError, ValueError, KeyError, TypeError):
+            sys.exit(f"Vorhandener Bericht hat keinen lesbaren Quellpfad: {bericht}")
+        if os.path.normcase(os.path.realpath(vorhanden)) == quelle:
+            return kandidat
+    sys.exit(f"Kein freier Ausgabeordner fuer {pfad}")
+
+
+def hole_video(quelle, ausgabe_basis, ausgabe_fest=False):
     """Gibt (videopfad, ausgabeordner) zurueck. URLs werden mit yt-dlp geladen."""
     if re.match(r"^https?://", quelle):
         ordner = ausgabe_basis / ("url-" + hashlib.sha1(quelle.encode()).hexdigest()[:10])
@@ -34,15 +80,30 @@ def hole_video(quelle, ausgabe_basis):
         ziel = ordner / "quelle.mp4"
         if not ziel.exists():
             if shutil.which("yt-dlp") is None:
+                _leeren_ordner_entfernen(ordner)
                 sys.exit("yt-dlp nicht gefunden (yt-dlp is not installed). Fuer Links bitte installieren "
                          "(pip install yt-dlp, oder https://github.com/yt-dlp/yt-dlp) oder eine Videodatei angeben.")
             print("Lade Video ...")
-            subprocess.run(["yt-dlp", "-q", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
-                            "--merge-output-format", "mp4", "-o", str(ordner / "quelle.%(ext)s"), quelle], check=True)
+            try:
+                subprocess.run(["yt-dlp", "-q", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+                                "--merge-output-format", "mp4", "-o", str(ordner / "quelle.%(ext)s"), quelle],
+                               check=True, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+            except subprocess.CalledProcessError as e:
+                _leeren_ordner_entfernen(ordner)
+                # Keep yt-dlp's own reason (private video, wrong URL, ...) as
+                # the last non-empty line, so the message stays one line.
+                zeilen = [z.strip() for z in (e.stderr or e.output or "").splitlines() if z.strip()]
+                grund = f" - {zeilen[-1][:300]}" if zeilen else ""
+                sys.exit(f"Download fehlgeschlagen (download failed, yt-dlp exit code {e.returncode}): {quelle}{grund}")
+            except OSError as e:
+                _leeren_ordner_entfernen(ordner)
+                sys.exit(f"Download fehlgeschlagen (download failed): {quelle} ({e})")
             if not ziel.exists():
                 andere = [p for p in ordner.glob("quelle.*") if p.suffix != ".txt"]
                 if not andere:
-                    sys.exit("Download fehlgeschlagen: keine Videodatei erhalten.")
+                    _leeren_ordner_entfernen(ordner)
+                    sys.exit("Download fehlgeschlagen (download failed): keine Videodatei erhalten.")
                 ziel = andere[0]
         (ordner / "quelle.txt").write_text(quelle, encoding="utf-8")
         hole_angaben(quelle, ordner)
@@ -50,7 +111,7 @@ def hole_video(quelle, ausgabe_basis):
     pfad = Path(quelle).expanduser().resolve()
     if not pfad.is_file():
         sys.exit(f"Datei nicht gefunden: {pfad}")
-    return pfad, ausgabe_basis / kurzname(pfad.stem)
+    return pfad, (ausgabe_basis / kurzname(pfad.stem) if ausgabe_fest else _lokaler_ordner(pfad, ausgabe_basis))
 
 
 ANGABEN = {}
@@ -310,21 +371,26 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
          "und kann falsch sein. *Gefuehl / Erinnert* ist frei assoziiert. Bei Zweifel die Bilder ansehen.", "",
          "## Gemessen", "",
          f"- Laenge {v['dauer']:.1f} s, {v['breite']}x{v['hoehe']}, {v['fps']:.0f} Bilder/s, {'mit' if v.get('hat_ton') else 'ohne'} Ton",
-         f"- Schnitte: {rh.get('anzahl', len(anker.get('schnitte', [])))}, Rhythmus **{rh.get('einschaetzung', '?')}**"
+         f"- Schnitte: {len(anker.get('schnitte', []))}, Rhythmus **{rh.get('einschaetzung', '?')}**"
          f" (Szene im Mittel {rh.get('median_dauer', '?')} s, kuerzeste {rh.get('kuerzeste', '?')} s, laengste {rh.get('laengste', '?')} s)"]
     z[6:6] = angaben_zeilen(ordner)
     if ton:
-        sab = ton.get("schnitte_auf_beat") or {}
         if ton.get("tempo_bpm"):
-            z.append(f"- Musik: etwa {ton['tempo_bpm']} BPM, {round(100 * (sab.get('anteil') or 0))} % der Schnitte sitzen auf dem Beat"
-                     + (f". {ton['energie_verlauf']}" if ton.get("energie_verlauf") else ""))
+            zeile = f"- Musik: etwa {ton['tempo_bpm']} BPM"
+            anteil = (ton.get("schnitte_auf_beat") or {}).get("anteil")
+            if anteil is not None:
+                zeile += f", {round(100 * anteil)} % der Schnitte sitzen auf dem Beat"
         else:
-            z.append("- Ton: Tonspur vorhanden, aber stumm oder ohne erkennbaren Beat"
-                     + (f". {ton['energie_verlauf']}" if ton.get("energie_verlauf") else ""))
+            zeile = "- Ton: Tonspur vorhanden, aber stumm oder ohne erkennbaren Beat"
+        z.append(zeile + (f". {ton['energie_verlauf']}" if ton.get("energie_verlauf") else ""))
         z += passung_zeilen(ton)
         z += musik_zeilen(ton)
-        gesagt = " ".join(s["text"].strip() for s in ton.get("sprache", []))
-        z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}): {gesagt}" if gesagt else "- Sprache: keine erkannt")
+        if ton.get("sprache_aktiv", True):
+            gesagt = " ".join(s["text"].strip() for s in ton.get("sprache", []))
+            if ton.get("sprache_fehler"):
+                z.append(f"- Sprache: Erkennung nicht moeglich ({ton['sprache_fehler']})")
+            else:
+                z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}): {gesagt}" if gesagt else "- Sprache: keine erkannt")
     else:
         z.append("- Ton: keiner")
     z += text_mit_zeiten(ton)
@@ -361,7 +427,9 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
             z.append("")
 
     z += ["## Bilder zum Ansehen", "",
-          f"- Zuerst die Uebersicht: `{ordner / 'zeitachse.png'}`"]
+          f"- Zuerst die Uebersicht: `{ordner / 'zeitachse.png'}`",
+          f"- Das ganze Video auf einen Blick (Bilder in festem Abstand, roter Rand = neue Szene): `{ordner / 'gesamtbild.png'}`",
+          f"- Zeitscheibe (mittlere Spalte jedes Bildes nebeneinander; harte Kanten = Schnitte, schraege Streifen = Bewegung): `{ordner / 'zeitscheibe.png'}`"]
     for unter, text in [("streifen", "Zeitstreifen pro Szene (Ablauf als Bildfolge)"),
                         ("uebergaenge", "Uebergaenge (Bilder direkt um jeden Schnitt)"),
                         ("spuren", "Bewegungsspuren (was sich wohin bewegt hat)")]:
@@ -400,7 +468,8 @@ def main():
         sys.exit(problem)
 
     t0 = time.time()
-    video, ordner = hole_video(a.quelle, Path(os.environ.get("VIDEO_SENSE_OUT") or PROJEKT / "ausgabe"))
+    video, ordner = hole_video(a.quelle, Path(os.environ.get("VIDEO_SENSE_OUT") or PROJEKT / "ausgabe"),
+                               ausgabe_fest=bool(a.ausgabe))
     if a.ausgabe:
         ordner = Path(a.ausgabe).resolve()
     ordner.mkdir(parents=True, exist_ok=True)
@@ -416,12 +485,23 @@ def main():
         except Exception:
             pass
 
+    if not _hat_videospur(video):
+        sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
+
     from anker import analysiere
     print("Messe Schnitte, Bewegung, Farbe und Ton ...")
-    anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang, musik=not a.ohne_musik)
+    try:
+        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang, musik=not a.ohne_musik)
+    except RuntimeError:
+        sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
     if anker is None:
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
     print(f"Anker fertig nach {time.time() - t0:.0f} s")
+    try:
+        from gesamtbild import gesamtbild
+        gesamtbild(str(video), str(ordner), anker.get("schnitte", []))
+    except Exception as e:
+        print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)
@@ -439,6 +519,18 @@ def main():
     print(f"Fertig nach {time.time() - t0:.0f} s")
     print(f"BERICHT: {bericht}")
     print(f"UEBERSICHT: {ordner / 'zeitachse.png'}")
+    try:
+        from aufraeumen import groesse, loesche, mb
+        print(f"AUSGABE: {ordner} ({mb(groesse(ordner))}). Nicht mehr gebraucht? "
+              f"python aufraeumen.py \"{ordner}\" loescht sie, --nur-bilder behaelt den Bericht.")
+        if sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get("VIDEO_SENSE_NICHT_FRAGEN"):
+            antwort = input("Ausgabe behalten? [J = behalten / n = loeschen / b = nur Bericht behalten] ").strip().lower()
+            if antwort in ("n", "nein", "no"):
+                loesche(ordner)
+            elif antwort in ("b", "bericht"):
+                loesche(ordner, nur_bilder=True)
+    except (EOFError, KeyboardInterrupt):
+        pass
 
 
 if __name__ == "__main__":

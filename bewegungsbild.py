@@ -21,6 +21,8 @@ import sys
 import cv2
 import numpy as np
 
+from scripts.bilddatei import lese_bild, schreibe_bild
+
 
 MIN_FLUSS = 0.02    # Pixel pro Bild: darunter gilt ein Bildpunkt als ruhend (sonst ist Stetigkeit = 0/0 = Zufall)
 
@@ -94,7 +96,7 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
     # Stetigkeit: 1 = der Punkt bewegt sich immer gleich, 0 = er zappelt ohne Richtung (Flimmern).
     # Findet Formen auch dann, wenn aussen in jedem Bild neues Rauschen steht.
     stetig = cv2.GaussianBlur(staerke / (cv2.GaussianBlur(betrag / paare, (0, 0), 3.0) + MIN_FLUSS), (0, 0), 2.0)
-    cv2.imwrite(os.path.join(ordner, "stetigkeit.png"), np.clip(255 * stetig, 0, 255).astype(np.uint8))
+    schreibe_bild(os.path.join(ordner, "stetigkeit.png"), np.clip(255 * stetig, 0, 255).astype(np.uint8))
     # Zeitfenster: dieselbe Messung in kurzen Abschnitten nebeneinander, fuer Formen, die wandern oder sich aendern.
     if fenster and paare >= 2 * fenster:
         teile = []
@@ -108,7 +110,7 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
             teile.append(cv2.cvtColor(h, cv2.COLOR_HSV2BGR))
             if roh:                                         # Rohwerte nur fuer die Tests
                 np.save(os.path.join(ordner, f"fenster_{len(teile):02d}.npy"), m)
-        cv2.imwrite(os.path.join(ordner, "zeitfenster.png"), np.hstack(teile))
+        schreibe_bild(os.path.join(ordner, "zeitfenster.png"), np.hstack(teile))
 
     def grau_bild(k):
         g = float(np.percentile(np.abs(k), 99)) or 1e-6
@@ -118,9 +120,9 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
     hsv[..., 0] = ((np.degrees(np.arctan2(fy, fx)) % 360) / 2).astype(np.uint8)
     hsv[..., 1] = 255
     hsv[..., 2] = np.clip(255 * staerke / grenze, 0, 255).astype(np.uint8)
-    cv2.imwrite(os.path.join(ordner, "bewegungsbild.png"), cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
-    cv2.imwrite(os.path.join(ordner, "bewegung_x.png"), grau_bild(fx))
-    cv2.imwrite(os.path.join(ordner, "bewegung_y.png"), grau_bild(fy))
+    schreibe_bild(os.path.join(ordner, "bewegungsbild.png"), cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
+    schreibe_bild(os.path.join(ordner, "bewegung_x.png"), grau_bild(fx))
+    schreibe_bild(os.path.join(ordner, "bewegung_y.png"), grau_bild(fy))
 
     # Kennzahl: Gibt es zwei Gruppen, die sich klar verschieden bewegen (z. B. innen gegen aussen)?
     achse = fx if np.std(fx) >= np.std(fy) else fy
@@ -211,9 +213,9 @@ def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=30
         lo, hi = np.percentile(k, 1), np.percentile(k, 99)
         return np.clip(255 * (k - lo) / (hi - lo + 1e-9), 0, 255).astype(np.uint8)
 
-    cv2.imwrite(os.path.join(ordner, "wechselrate.png"), spreize(r))
-    cv2.imwrite(os.path.join(ordner, "wechseltakt.png"), spreize(tk))
-    cv2.imwrite(os.path.join(ordner, "wechselzwei.png"), spreize(z))
+    schreibe_bild(os.path.join(ordner, "wechselrate.png"), spreize(r))
+    schreibe_bild(os.path.join(ordner, "wechseltakt.png"), spreize(tk))
+    schreibe_bild(os.path.join(ordner, "wechselzwei.png"), spreize(z))
     # Kontrast je Karte: Abstand der hellen und dunklen Haelfte in Einheiten des Bildrauschens in der Karte
     def kontrast(k):
         fein = k - weich(k, 12.0)
@@ -257,9 +259,9 @@ def verlauf(video, ordner, ausschnitt=None, von=0.0, bis=None, fenster_s=0.2, ma
         w = wechselbild(video, tmp, ausschnitt=ausschnitt, von=t, bis=t + fenster_s)
         if not b or not w:
             continue
-        farbe = cv2.imread(os.path.join(tmp, "bewegungsbild.png"))
+        farbe = lese_bild(os.path.join(tmp, "bewegungsbild.png"))
         beste = max(w["kontrast"], key=w["kontrast"].get)
-        karte = cv2.imread(os.path.join(tmp, {"rate": "wechselrate.png", "takt": "wechseltakt.png",
+        karte = lese_bild(os.path.join(tmp, {"rate": "wechselrate.png", "takt": "wechseltakt.png",
                                               "zwei": "wechselzwei.png"}[beste]))
         hoehe = 200
         for liste, bild in ((oben, farbe), (unten, karte)):
@@ -282,7 +284,7 @@ def verlauf(video, ordner, ausschnitt=None, von=0.0, bis=None, fenster_s=0.2, ma
 
     bild = np.vstack([reihen(oben), np.full((8, reihen(oben).shape[1], 3), 60, np.uint8), reihen(unten)])
     ziel = os.path.join(ordner, "verlauf.png")
-    cv2.imwrite(ziel, bild)
+    schreibe_bild(ziel, bild)
     import shutil
     shutil.rmtree(os.path.join(ordner, "_fenster"), ignore_errors=True)
     return {"fenster": len(oben), "fenster_s": fenster_s, "bild": ziel}
@@ -557,7 +559,7 @@ def versteckt(video, ordner, von=0.0, bis=None, ausschnitt=None, schnell=False, 
         lo, hi = np.percentile(kb, 1), np.percentile(kb, 99)
         os.makedirs(ordner, exist_ok=True)
         datei = os.path.join(ordner, "versteckt_karte.png")
-        cv2.imwrite(datei, np.clip(255 * (kb - lo) / (hi - lo + 1e-12), 0, 255).astype(np.uint8))
+        schreibe_bild(datei, np.clip(255 * (kb - lo) / (hi - lo + 1e-12), 0, 255).astype(np.uint8))
     return {"versteckt": bool(ja), "karte": name, "zuverlaessigkeit": round(rel, 3), "flaeche": round(fl, 3),
             "kontrast": round(kon, 1), "sicht_z": round(z, 3), "sicht_kante": round(kante, 3), "sicht_korr": round(korr, 3), "korn": round(korn, 3), "grund": grund,
             "maske": m, "karte_bild": kb, "kandidaten": kand, "karte_datei": datei}

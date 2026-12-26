@@ -18,6 +18,7 @@ import tempfile
 import numpy as np
 import cv2
 
+from scripts.bilddatei import schreibe_bild
 from scripts.setup import ffmpeg_problem
 
 HZ = 10                  # Abtastrate der Kurven
@@ -431,9 +432,9 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
             anteil = tr / len(schnitte)
         else:
             anteil = None
-        sprache_liste, sprache_sprache, woerter = [], None, []
+        sprache_liste, sprache_sprache, woerter, sprache_fehler = [], None, [], None
         if sprache:
-            sprache_liste, sprache_sprache, woerter = erkenne_sprache_woerter(wav)
+            sprache_liste, sprache_sprache, woerter, sprache_fehler = erkenne_sprache_woerter(wav, mit_fehler=True)
         # Passung von Bild und Ton (tonbild.py) und Klang (klang.py); beides darf die Analyse nie abbrechen
         bild_ton, klang_feld = None, None
         ton_ev = None
@@ -468,6 +469,8 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
             "energie_verlauf": verlauf_satz(wert),
             "sprache": sprache_liste,
             "sprache_sprache": sprache_sprache,
+            "sprache_aktiv": sprache,
+            "sprache_fehler": sprache_fehler,
             "woerter": woerter,
             "bild_ton": bild_ton,
             "klang": klang_feld,
@@ -500,8 +503,8 @@ def verlauf_satz(w):
 _WHISPER = {}
 
 
-def erkenne_sprache_woerter(wav):
-    """Gibt (segmente, sprache, woerter): woerter = [{start, ende, wort}] mit Wortzeiten."""
+def erkenne_sprache_woerter(wav, mit_fehler=False):
+    """Gibt Segmente, Sprache und Wortzeiten zurück, optional mit Fehlergrund."""
     try:
         from faster_whisper import WhisperModel
         if "m" not in _WHISPER:
@@ -516,10 +519,12 @@ def erkenne_sprache_woerter(wav):
                     wt = (w.word or "").strip()
                     if wt:
                         woerter.append({"start": r(w.start, 2), "ende": r(w.end, 2), "wort": wt})
-        return liste, (info.language if liste else None), woerter
+        ergebnis = (liste, (info.language if liste else None), woerter)
+        return (*ergebnis, None) if mit_fehler else ergebnis
     except Exception as e:
         print("Warnung: Spracherkennung nicht moeglich: %s" % e, file=sys.stderr)
-        return [], None, []
+        grund = " ".join(str(e).split())[:160] or type(e).__name__
+        return ([], None, [], grund) if mit_fehler else ([], None, [])
 
 
 def erkenne_sprache(wav):
@@ -564,7 +569,7 @@ def raster(kacheln, labels, kopf, spalten=None, markiert=(), maxlang=AUSGABE_MAX
 
 
 def speichere_jpg(pfad, bild):
-    cv2.imwrite(pfad, bild, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    schreibe_bild(pfad, bild, [cv2.IMWRITE_JPEG_QUALITY, 88])
 
 
 def spur_bild(frames, zeiten, nr, start, ende):
@@ -598,6 +603,14 @@ def spur_bild(frames, zeiten, nr, start, ende):
     cv2.putText(out, t2, (out.shape[1] - tw - 6, kopf_h + h + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
                 (255, 255, 255), 1, cv2.LINE_AA)
     return out
+
+
+def _plot_text(text, font):
+    """Replace characters unavailable in the font used for the title."""
+    from matplotlib import font_manager, ft2font
+
+    zeichen = ft2font.FT2Font(font_manager.findfont(font)).get_charmap()
+    return "".join(c if ord(c) in zeichen else "?" for c in text)
 
 
 def zeichne_zeitachse(pfad, d, mitte_thumbs, kamera_art):
@@ -717,7 +730,11 @@ def zeichne_zeitachse(pfad, d, mitte_thumbs, kamera_art):
     titel = "%s   %.1fs   %dx%d @ %.1f fps   %d Schnitte (rot)   Tempo: %s" % (
         os.path.basename(d["video"]["pfad"]), dauer, d["video"]["breite"], d["video"]["hoehe"], d["video"]["fps"],
         len(d["schnitte"]), ("%.0f BPM" % tempo) if tempo else "-")
-    fig.text(L, 0.955, titel, color="white", fontsize=13, fontweight="bold")
+    from matplotlib.font_manager import FontProperties
+
+    font = FontProperties(weight="bold")
+    fig.text(L, 0.955, _plot_text(titel, font), color="white", fontsize=13,
+             fontproperties=font, parse_math=False)
     ax0.set_title("Szenen (Miniatur je Abschnitt)", color="#c8ccd4", fontsize=9, loc="left", pad=22)
     fig.savefig(pfad, dpi=DPI, facecolor=fig.get_facecolor())
     plt.close(fig)
@@ -753,7 +770,7 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True):
     schnitte = [r(c / fps) for c in cuts]
     durs = np.array([b - a for a, b in szenen_zeit])
     pro10 = len(szenen) / dauer * 10.0
-    if pro10 < 2.0:
+    if not schnitte or pro10 < 2.0:
         einsch = "ruhig"
     elif pro10 < 5.0:
         einsch = "mittel"

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Prueft, ob die Passung von Bild und Ton (tonbild.py) mit den A-oder-B-Entscheidungen des Nutzers zusammenhaengt.
 
-Aufruf:  python ab\\passung_pruefen.py [--neu]
-Liest:   ab\\clips.json, ab\\quellen\\fremd\\*, ab\\entscheidungen.jsonl (nur lesen)
-Schreibt: ab\\passung.json   (Zwischenergebnisse je Video werden dort wiederverwendet, --neu rechnet alles neu)
+Aufruf:  python ab/passung_pruefen.py [--neu]
+Liest:   ab/clips.json, ab/quellen/fremd/*, ab/entscheidungen.jsonl (nur lesen)
+Schreibt: ab/passung.json   (Zwischenergebnisse je Video werden dort wiederverwendet, --neu rechnet alles neu)
 
 Festgelegt VOR der Auswertung (nicht nachtraeglich geaendert):
   - Clip-Treffer-Anteil zaehlt nur mit mindestens 3 Bild-Ereignissen im Clip-Fenster (MIN_EREIGNISSE_CLIP).

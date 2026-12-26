@@ -1,10 +1,10 @@
-"""Berechnet pro Clip einen Vektor (Bewegung + Stil) mit V-JEPA 2 und speichert ab\\vektoren.npz.
+"""Berechnet pro Clip einen Vektor (Bewegung + Stil) mit V-JEPA 2 und speichert ab/vektoren.npz.
 
 Aufruf:
-    python ab\\einbetten.py [--bilder 64] [--neu] [--modell facebook/vjepa2-vitl-fpc64-256]
+    python ab/einbetten.py [--bilder 64] [--neu] [--modell facebook/vjepa2-vitl-fpc64-256]
 
 Es werden nur Clips berechnet, die noch nicht in vektoren.npz stehen.
-Modell (MIT-Lizenz) liegt in ab\\modelle\\hf.
+Modell (MIT-Lizenz) liegt in ab/modelle/hf.
 Vektor = [Mittel ueber alle Tokens | Streuung der Zeitscheiben | mittlere Aenderung von Scheibe zu Scheibe]
 """
 import argparse
