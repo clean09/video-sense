@@ -213,9 +213,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_senden(status())
         if p == "/api/runde":
             n = ganze_zahl(q.get("n", ["30"])[0], standard=30)
-        if n is None:
-            return self.json_senden({"fehler": "n muss eine Zahl sein"}, 400)
-        n = max(1, min(200, n))
+            if n is None:
+                return self.json_senden({"fehler": "n muss eine Zahl sein"}, 400)
+            n = max(1, min(200, n))
             modus = q.get("modus", ["clip"])[0]
             if modus == "gemischt":
                 return self.json_senden(gemischte_runde(n))
