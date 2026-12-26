@@ -9,7 +9,8 @@ Aufruf:
   python aufraeumen.py --aelter-als TAGE    alle Ausgabeordner loeschen, die laenger nicht geaendert wurden
   python aufraeumen.py --nur-bilder <ordner>   Bilder loeschen, bericht.md und anker.json behalten
 
-Geloescht wird nur, was wie ein Ausgabeordner aussieht (enthaelt anker.json oder bericht.md).
+Geloescht wird nur in Ordnern, die wie ein Ausgabeordner aussehen (enthalten anker.json oder bericht.md), und dort nur,
+was Video Sense selbst schreibt. Mit --ausgabe kann der Ordner auch eigene Dateien enthalten; die bleiben liegen.
 Ausgabe-Wurzel: $VIDEO_SENSE_OUT, sonst <repo>/ausgabe.
 """
 import os
@@ -21,6 +22,8 @@ from pathlib import Path
 PROJEKT = Path(__file__).resolve().parent
 WURZEL = Path(os.environ.get("VIDEO_SENSE_OUT") or PROJEKT / "ausgabe")
 BEHALTEN = {"bericht.md", "anker.json", "quelle.json"}
+EIGENE_DATEIEN = BEHALTEN | {"strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png"}
+EIGENE_ORDNER = {"streifen", "uebergaenge", "spuren", "bewegungsbilder"}
 
 
 def groesse(p):
@@ -42,19 +45,33 @@ def mb(b):
     return f"{b / 1e6:,.0f} MB".replace(",", ".")
 
 
+def eigene(p):
+    """Was Video Sense selbst in den Ordner geschrieben hat, in der obersten Ebene."""
+    geladen = (p / "quelle.txt").is_file()  # nur bei einer URL: dann ist quelle.* der Download
+    for f in p.iterdir():
+        if f.is_symlink():
+            continue
+        if f.is_dir():
+            if f.name in EIGENE_ORDNER:
+                yield f
+        elif f.name in EIGENE_DATEIEN or (geladen and f.name.startswith("quelle.")):
+            yield f
+
+
 def loesche(p, nur_bilder=False):
     p = Path(p).resolve()
     if not ist_ausgabe(p):
         print(f"Uebersprungen (kein Ausgabeordner): {p}")
         return 0
     vorher = groesse(p)
-    if nur_bilder:
-        for f in list(p.iterdir()):
-            if f.name in BEHALTEN:
-                continue
-            shutil.rmtree(f) if f.is_dir() else f.unlink()
-    else:
-        shutil.rmtree(p)
+    for f in list(eigene(p)):
+        if nur_bilder and f.name in BEHALTEN:
+            continue
+        shutil.rmtree(f) if f.is_dir() else f.unlink()
+    if not any(p.iterdir()):
+        p.rmdir()
+    elif not nur_bilder:
+        print(f"Behalten, weil nicht von Video Sense: {', '.join(sorted(f.name for f in p.iterdir()))}")
     frei = vorher - (groesse(p) if p.exists() else 0)
     print(f"Geloescht: {p}  ({mb(frei)} frei)")
     return frei
