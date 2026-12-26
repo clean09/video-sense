@@ -249,6 +249,20 @@ def main():
     m_kurz = dict(m_bericht, ton_dauer_s=240.0, dauer_s=240.0)
     pruefe("(e) Bericht ohne 5-Minuten-Hinweis bei kurzer Tonspur",
            "ersten 5 Minuten" not in "\n".join(musik.bericht_zeilen(m_kurz)))
+    # (f) Wendepunkte einzeln: Grenze bei 10 s, Einsatz bei 30 s, Break bei 50 s; Schnitte bei 10,1 und 49,8 s
+    m_w = {"tempo_bpm": 120.0, "abschnitte": [{"start": 0.0}, {"start": 10.0}],
+           "ereignisse": [{"zeit_s": 30.0, "typ": "Einsatz/Drop"}, {"zeit_s": 50.0, "typ": "Break/Rückzug"},
+                          {"zeit_s": 40.0, "typ": "Akzent"}]}
+    w = musik.wendepunkte(m_w, [10.1, 49.8], 60.0)
+    pruefe("(f) Wendepunkte: drei Stellen, Akzent nicht dabei", [p["zeit_s"] for p in w["punkte"]] == [10.0, 30.0, 50.0], str(w))
+    pruefe("(f) Treffer bei 10 und 50 s, keiner bei 30 s", [p["treffer"] for p in w["punkte"]] == [True, False, True] and w["treffer"] == 2)
+    pruefe("(f) Zufall = Anteil der Dauer nahe einem Schnitt", abs(w["zufall_anteil"] - 2 * 2 * 0.6 / 60.0) < 0.01, str(w["zufall_anteil"]))
+    m_z = dict(m_w, abschnitte=[{"start": 0.0}, {"start": 30.2}])
+    pruefe("(f) Grenze und Einsatz an fast gleicher Stelle werden eine Stelle",
+           len(musik.wendepunkte(m_z, [], 60.0)["punkte"]) == 2)
+    import json as _json
+    _json.dumps(w)  # muss ohne numpy-Typen speicherbar sein
+    pruefe("(f) Ergebnis ist als JSON speicherbar", True)
     schlecht = [n for n, ok in ergebnisse if not ok]
     print("\n%d Pruefungen, %d fehlgeschlagen" % (len(ergebnisse), len(schlecht)))
     return 1 if schlecht else 0

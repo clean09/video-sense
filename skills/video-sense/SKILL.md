@@ -65,7 +65,7 @@ Rules:
 ## 5. Limits
 
 - No moving picture: motion is reconstructed from frame sequences and numbers. Scenes under 0.3 s may slip through; look at `uebergaenge/`.
-- Hardly any listening (beat, loudness, words, rough category). How the music sounds in detail and when it drops: unknown.
+- Listening is measured, not heard: beat, loudness, words, sections, drops and breaks, key (unsure under 30 s), mood estimate. Timbre and instruments in detail: unknown.
 - Hidden shapes (numbers measured on generated test videos): solid shapes 0.88-0.99 overlap (IoU); text reliable from ~60 px letter height, 0.66-0.81 at 30 px; lines thinner than 10 px ~0.6; flicker in alternating phase is lost if the recording has fewer frames per second than the flicker; no false alarms on 37 ordinary short videos, but heavy compression (crf 32+) and weak flicker count as "not hidden" although something is there.
 - Developed and tested on Windows; macOS/Linux paths are written to work but have had less testing.
 
