@@ -224,5 +224,41 @@ class MittelImFensterTest(unittest.TestCase):
         self.assertIsNone(strom.mittel_im_fenster([1, 2, 3, 4], 2, 5, 6))
 
 
+
+
+class FaktenAudioTest(unittest.TestCase):
+    def _anker(self, werte, tempo_bpm=None, beats=()):
+        return {
+            "schnitte": [],
+            "szenen": [],
+            "pro_szene": [],
+            "bewegung": {"energie": [0.0] * 30, "hz": 10},
+            "ton": {
+                "lautstaerke": {"wert": werte, "hz": 10},
+                "tempo_bpm": tempo_bpm,
+                "beats": list(beats),
+                "sprache": [],
+            },
+        }
+
+    def test_stille_spur_bleibt_silent(self):
+        text, daten = strom.fakten_fuer_clip(self._anker([0.0] * 30), 0.0, 3.0)
+        self.assertIn("Audio: silent.", text)
+        self.assertNotIn("lautstaerke", daten)
+
+    def test_ton_ohne_beat_zeigt_lautstaerke_ohne_silent(self):
+        text, daten = strom.fakten_fuer_clip(self._anker([0.5] * 30), 0.0, 3.0)
+        self.assertNotIn("Audio: silent.", text)
+        self.assertIn("Audio (you cannot hear it, this is measured): loudness ", text)
+        self.assertNotIn("BPM", text)
+        self.assertIn("lautstaerke", daten)
+
+    def test_ton_mit_beat_bleibt_unveraendert(self):
+        text, daten = strom.fakten_fuer_clip(self._anker([0.2, 0.8] * 15, tempo_bpm=120, beats=[0.5, 1.0, 1.5]), 0.0, 3.0)
+        self.assertNotIn("Audio: silent.", text)
+        self.assertIn("3 beats at about 120 BPM.", text)
+        self.assertIn("lautstaerke", daten)
+
+
 if __name__ == "__main__":
     unittest.main()
