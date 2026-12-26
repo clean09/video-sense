@@ -15,6 +15,7 @@ import sys
 import cv2
 import numpy as np
 
+from erleben import zeit
 from scripts.bilddatei import schreibe_bild
 
 SCHRITTE_S = [0.1, 0.2, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 60]
@@ -72,7 +73,7 @@ def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_brei
                 break
     for j, (bild, t) in enumerate(zip(bilder, zeiten)):
         kachel = bild.copy()
-        text = f"{int(t // 60)}:{t % 60:04.1f}"
+        text = zeit(t)
         cv2.putText(kachel, text, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
         cv2.putText(kachel, text, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
         if j in neu_szene:
