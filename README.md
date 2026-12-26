@@ -100,4 +100,14 @@ The noise tests generate their own videos. Measured scores (overlap of the found
 - The program cannot really listen: music is only known as tempo, loudness, sections and a rough category.
 - Music analysis limits: section boundaries are accurate to about one beat, so a cut counts as "on a boundary" within one beat plus 0.1 s (0.25 to 0.75 s), and chance is computed with the same window. Key and chords are rough estimates and unreliable on clips under 30 s, over speech or over percussion. Mood is estimated from sound alone. Only the first 5 minutes of the sound are analysed. Switch it off with `--ohne-musik` (`--no-music`).
 
+## Contribute
+
+First pull request? You are welcome here. The [good first issues](https://github.com/clean09/video-sense/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are small and say exactly what is wrong and when it is done. Most of them need no GPU and no AI model. Leave a comment on the issue first, then follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Thanks to everyone who has made video-sense better:
+
+<a href="https://github.com/clean09/video-sense/graphs/contributors"><img src="https://contrib.rocks/image?repo=clean09/video-sense" alt="Contributors"></a>
+
+More projects with beginner tasks: [playlist-mixer-spotify](https://github.com/clean09/playlist-mixer-spotify) (JavaScript), [Hörbild](https://github.com/clean09/hoerbild) (Python, music) and [loopscope](https://github.com/clean09/loopscope) (JavaScript, visuals).
+
 License: MIT
