@@ -112,12 +112,16 @@ def fakten_fuer_clip(anker, a, b):
         l = mittel_im_fenster(ton["lautstaerke"]["wert"], ton["lautstaerke"].get("hz", 10), a, b)
         lst = stufe(l, ton["lautstaerke"]["wert"], ["very quiet", "quiet", "medium", "loud", "very loud"])
         beats = [x for x in ton.get("beats", []) if a <= x < b]
-        if not ton.get("tempo_bpm") and not ton.get("beats"):
+        werte = ton["lautstaerke"]["wert"]
+        hz_ton = ton["lautstaerke"].get("hz", 10)
+        teil = werte[int(a * hz_ton): max(int(a * hz_ton) + 1, int(b * hz_ton))]
+        still = bool(teil) and all(v == 0 for v in teil)
+        if still:
             z.append("Audio: silent.")
         elif lst:
-            z.append(f"Audio (you cannot hear it, this is measured): loudness {lst}, "
-                     f"{len(beats)} beats at about {ton.get('tempo_bpm') or '?'} BPM.")
-            daten["lautstaerke"] = lst
+            beat_text = (f", {len(beats)} beats at about {ton.get('tempo_bpm') or '?'} BPM"
+                         if ton.get("tempo_bpm") or ton.get("beats") else "")
+            z.append(f"Audio (you cannot hear it, this is measured): loudness {lst}{beat_text}.")
         gesagt = " ".join(s["text"].strip() for s in ton.get("sprache", []) if s["ende"] > a and s["start"] < b)
         if gesagt:
             z.append(f'Spoken words in this clip: "{gesagt}"')
@@ -132,17 +136,16 @@ def zerlege_felder(text, felder):
     """Split a model answer into the named fields.
 
     Models often wrap field names in markdown bold, as ``**PASSIERT:**`` or
-    ``**PASSIERT**:``; the stars are accepted around the name and the colon
-    at the start of each field line.
+    ``**PASSIERT**:``; the stars are accepted around the name and the colon,
+    both where a field starts and where the previous one ends.
     """
     namen = "|".join(felder)
-    prefix = r"^[ \t]*\*{0,2}[ \t]*"
-    suffix = r"[ \t]*\*{0,2}[ \t]*:[ \t]*\*{0,2}[ \t]*"
     aus = {}
     for f in felder:
         m = re.search(
-            rf"{prefix}{f}{suffix}(.*?)(?={prefix}(?:{namen}){suffix}|\Z)",
-            text, re.S | re.I | re.M)
+            rf"\*{{0,2}}\s*{f}\s*\*{{0,2}}\s*:\s*\*{{0,2}}\s*(.*?)"
+            rf"(?=\n\s*\*{{0,2}}\s*(?:{namen})\s*\*{{0,2}}\s*:|\Z)",
+            text, re.S | re.I)
         aus[f.lower()] = re.sub(r"\s+", " ", m.group(1)).strip(" *") if m else ""
     return aus
 
@@ -244,7 +247,7 @@ def erlebe(video, ausgabe, frage=None, log=print):
     prompt = (
         f"Du hast dieses Video ({v['dauer']:.1f} s) gerade Stueck fuer Stueck gesehen. Jetzt siehst du es noch einmal als Ganzes.\n\n"
         f"Deine Notizen:\n{verlauf}\n\n"
-        f"Gemessen: {len(anker.get('schnitte', []))} Schnitte, Schnittrhythmus {rh.get('einschaetzung', '?')}"
+        f"Gemessen: {rh.get('anzahl', '?')} Schnitte, Schnittrhythmus {rh.get('einschaetzung', '?')}"
         + (f", Musik etwa {ton.get('tempo_bpm')} BPM, {round(100 * ((ton.get('schnitte_auf_beat') or {}).get('anteil') or 0))} % der Schnitte auf dem Beat" if ton.get('tempo_bpm') else ", kein hoerbarer Ton")
         + ".\n" + (f"\nDer Zuschauer: {profil}\n" if profil else "")
         + (f"\nFrage des Zuschauers: {frage}\n" if frage else "") +
