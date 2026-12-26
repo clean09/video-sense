@@ -223,9 +223,27 @@ def pruefe_kamerafluss():
                set(arten) == {"zoom"} and np.all(np.sign(bew["zoom"]) == np.sign(rate)))
 
 
+def pruefe_standbild_rhythmus():
+    with tempfile.TemporaryDirectory() as tmp:
+        standbild = os.path.join(tmp, "standbild.mp4")
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:r=30:d=1",
+             "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", standbild],
+            check=True,
+        )
+        stand = anker.analysiere(standbild, os.path.join(tmp, "anker"), sprache=False,
+                                 klang=False, musik=False)
+        pruefe("Einsekundiges Standbild ist eine Szene ohne Schnitt",
+               not stand["schnitte"] and stand["schnittrhythmus"]["anzahl"] == 1)
+        einschaetzung = stand["schnittrhythmus"]["einschaetzung"]
+        pruefe("Einsekundiges Standbild hat ruhigen Schnittrhythmus",
+               einschaetzung == "ruhig", einschaetzung)
+
+
 def main():
     os.makedirs(AUS, exist_ok=True)
     pruefe_kamerafluss()
+    pruefe_standbild_rhythmus()
     mit = os.path.join(AUS, "synth_mit_ton.mp4")
     ohne = os.path.join(AUS, "synth_ohne_ton.mp4")
     schreibe_video(mit, True)
