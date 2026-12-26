@@ -120,6 +120,13 @@ def anhaengen(zeile):
             f.flush()
 
 
+def ganze_zahl(wert, standard=0):
+    try:
+        return int(wert or standard)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 def status():
     paare, egal = geschmack.entscheidungen_lesen(ENTSCHEIDUNGEN, "clip")
     sp, se = geschmack.entscheidungen_lesen(ENTSCHEIDUNGEN, "satz")
@@ -205,7 +212,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/status":
             return self.json_senden(status())
         if p == "/api/runde":
-            n = max(1, min(200, int(q.get("n", ["30"])[0])))
+            n = ganze_zahl(q.get("n", ["30"])[0], standard=30)
+            if n is None:
+                return self.json_senden({"fehler": "n muss eine Zahl sein"}, 400)
+            n = max(1, min(200, n))
             modus = q.get("modus", ["clip"])[0]
             if modus == "gemischt":
                 return self.json_senden(gemischte_runde(n))
@@ -243,8 +253,13 @@ class Handler(BaseHTTPRequestHandler):
             wahl = daten.get("wahl")
             if wahl not in ("a", "b", "egal") or not daten.get("a") or not daten.get("b"):
                 return self.json_senden({"fehler": "wahl, a und b noetig"}, 400)
+            antwortzeit_ms = ganze_zahl(daten.get("antwortzeit_ms"))
+            if antwortzeit_ms is None:
+                return self.json_senden(
+                    {"fehler": "antwortzeit_ms muss eine Zahl sein"}, 400
+                )
             zeile = {"zeit": jetzt, "modus": modus, "a": str(daten["a"]), "b": str(daten["b"]), "wahl": wahl,
-                     "antwortzeit_ms": int(daten.get("antwortzeit_ms") or 0)}
+                     "antwortzeit_ms": antwortzeit_ms}
             if daten.get("lauf") == "gemischt":
                 zeile["lauf"] = "gemischt"
             if modus == "satz":

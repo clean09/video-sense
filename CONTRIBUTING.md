@@ -42,6 +42,7 @@ python tests/test_stufen.py
 python tests/test_strom.py
 python tests/test_hoer.py
 python ab/tests/test_geschmack.py
+python ab/tests/test_server.py
 python ab/tests/test_clips_schneiden.py
 ```
 
