@@ -224,5 +224,40 @@ class MittelImFensterTest(unittest.TestCase):
         self.assertIsNone(strom.mittel_im_fenster([1, 2, 3, 4], 2, 5, 6))
 
 
+class FaktenFuerClipAudioTest(unittest.TestCase):
+    def _anker(self, lautstaerke, beats=None, tempo=None, hz=10):
+        ton = {"lautstaerke": {"wert": lautstaerke, "hz": hz}, "beats": beats or []}
+        if tempo is not None:
+            ton["tempo_bpm"] = tempo
+        return {
+            "video": {"dauer": 10, "breite": 320, "hoehe": 240},
+            "szenen": [{"start": 0, "ende": 10, "dauer": 10}],
+            "schnitte": [],
+            "pro_szene": [{"verlauf": "ruhig", "kamera": "static"}],
+            "bewegung": {"energie": [0.0] * len(lautstaerke), "hz": hz},
+            "ton": ton,
+        }
+
+    def test_all_zero_loudness_is_silent(self):
+        anker = self._anker([0, 0, 0, 0, 0])
+        text, _ = strom.fakten_fuer_clip(anker, 0, 0.5)
+        self.assertIn("Audio: silent.", text)
+        self.assertNotRegex(text.lower(), r"loudness (very quiet|quiet|medium|loud|very loud)")
+
+    def test_loud_sound_without_beats_is_not_silent(self):
+        anker = self._anker([0.8] * 10)
+        text, _ = strom.fakten_fuer_clip(anker, 0, 1.0)
+        self.assertNotIn("silent", text.lower())
+        self.assertRegex(text.lower(), r"loudness (very quiet|quiet|medium|loud|very loud)")
+        self.assertNotIn("beats", text.lower())
+
+    def test_loud_sound_with_beats_reports_beats(self):
+        anker = self._anker([0.8] * 10, beats=[0.1, 0.6], tempo=120)
+        text, _ = strom.fakten_fuer_clip(anker, 0, 1.0)
+        self.assertNotIn("silent", text.lower())
+        self.assertRegex(text.lower(), r"loudness (very quiet|quiet|medium|loud|very loud)")
+        self.assertIn("2 beats at about 120 BPM", text)
+
+
 if __name__ == "__main__":
     unittest.main()
