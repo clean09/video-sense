@@ -16,6 +16,17 @@ sys.path.insert(0, str(ROOT))
 import erleben  # noqa: E402
 
 
+class OptionsTest(unittest.TestCase):
+    def test_english_aliases_keep_the_same_settings(self):
+        german = erleben.parse_args(["clip.mp4", "--nur-anker", "--ohne-sprache", "--ohne-klang",
+                                     "--ohne-verborgen", "--ausgabe", "results", "--frage", "Why?"])
+        english = erleben.parse_args(["clip.mp4", "--measure-only", "--no-speech", "--no-listening",
+                                      "--no-hidden", "--out", "results", "--question", "Why?"])
+        self.assertEqual(english, german)
+        self.assertEqual(english.ausgabe, "results")
+        self.assertEqual(english.frage, "Why?")
+
+
 class FailedDownloadTest(unittest.TestCase):
     def test_failed_download_exits_cleanly_and_removes_empty_folder(self):
         with tempfile.TemporaryDirectory() as tmp:

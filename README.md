@@ -72,7 +72,9 @@ python -m venv .venv
 
 The output folder then contains `bericht.md` (report) and `zeitachse.png` (timeline). Local names retain Unicode letters. If a report folder belongs to another source path, a short path hash separates the new report. Use `--ausgabe` to choose a folder explicitly. TikTok and Instagram links are downloaded with `yt-dlp` (must be on the PATH); `ffmpeg` is required as well.
 
-Options: `--ohne-sprache` (skip transcript), `--ohne-klang` (skip listening model), `--ohne-verborgen` (skip hidden-shape search), `--ohne-musik` or `--no-music` (skip the music analysis and the picture-sound comparison), `--song "Title - Artist"`.
+Use `--measure-only` (`--nur-anker`) to skip the video model, or `--question` (`--frage`) to ask it a question. Choose the output folder with `--out` (`--ausgabe`).
+
+Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--song "Title - Artist"`.
 
 Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschnitt x,y,w,h] [--von s] [--bis s] [--verlauf]`
 

@@ -1,8 +1,8 @@
-"""Video erleben: ein Befehl von der Datei oder URL bis zum Bericht.
+"""Analyse a video file or URL and write the results to bericht.md.
 
-  python erleben.py <video-oder-url> [--frage "..."] [--ausgabe ordner] [--ohne-sprache] [--ohne-klang] [--ohne-musik] [--nur-anker] [--ohne-verborgen]
+  python erleben.py clip.mp4 --measure-only --out results
 
-Ablauf: (URL laden) -> Anker messen (anker.py) -> Erlebnisstrom (strom.py) -> bericht.md
+The report combines measurements with an optional video model description.
 """
 import argparse
 import hashlib
@@ -491,19 +491,25 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
     return ordner / "bericht.md"
 
 
-def main():
+def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("quelle", help="Videodatei oder URL")
-    p.add_argument("--frage", help="Frage, die das Modell beim Gesamtdurchgang mit beantwortet")
-    p.add_argument("--ausgabe", help="Ausgabeordner (Standard: ausgabe/<name>)")
-    p.add_argument("--ohne-sprache", action="store_true", help="kein Transkript (schneller)")
-    p.add_argument("--ohne-klang", action="store_true", help="kein Hoer-Modell (LFM3-Omni in Ollama), nur Klang-Messwerte")
+    p.add_argument("quelle", metavar="VIDEO", help="video file or URL")
+    p.add_argument("--frage", "--question", metavar="TEXT", help="question for the video model")
+    p.add_argument("--ausgabe", "--out", metavar="DIR", help="output folder (default: ausgabe/<name>)")
+    p.add_argument("--ohne-sprache", "--no-speech", action="store_true", help="skip transcription")
+    p.add_argument("--ohne-klang", "--no-listening", action="store_true",
+                   help="measure sound without the listening model (LFM3-Omni in Ollama)")
     p.add_argument("--ohne-musik", "--no-music", dest="ohne_musik", action="store_true",
-                   help="keine Musikanalyse und kein Vergleich von Bild und Musik (spart etwa 5-20 s)")
-    p.add_argument("--ohne-verborgen", action="store_true", help="nicht nach versteckten Formen (Bewegung/Flimmern) suchen")
-    p.add_argument("--nur-anker", action="store_true", help="nur messen, kein Videomodell")
-    p.add_argument("--song", help='Song von Hand angeben, z. B. "RALLY FUNKED - VYNXCIUZ" (wenn die Plattform ihn nicht liefert)')
-    a = p.parse_args()
+                   help="skip music analysis and comparison with the video (saves about 5-20 seconds)")
+    p.add_argument("--ohne-verborgen", "--no-hidden", action="store_true",
+                   help="skip the search for shapes hidden in motion or flicker")
+    p.add_argument("--nur-anker", "--measure-only", action="store_true", help="measure without the video model")
+    p.add_argument("--song", help='supply "Title - Artist" when the platform omits the song')
+    return p.parse_args(argv)
+
+
+def main():
+    a = parse_args()
     problem = ffmpeg_problem()
     if problem:
         sys.exit(problem)
