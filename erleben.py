@@ -427,7 +427,9 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
             z.append("")
 
     z += ["## Bilder zum Ansehen", "",
-          f"- Zuerst die Uebersicht: `{ordner / 'zeitachse.png'}`"]
+          f"- Zuerst die Uebersicht: `{ordner / 'zeitachse.png'}`",
+          f"- Das ganze Video auf einen Blick (Bilder in festem Abstand, roter Rand = neue Szene): `{ordner / 'gesamtbild.png'}`",
+          f"- Zeitscheibe (mittlere Spalte jedes Bildes nebeneinander; harte Kanten = Schnitte, schraege Streifen = Bewegung): `{ordner / 'zeitscheibe.png'}`"]
     for unter, text in [("streifen", "Zeitstreifen pro Szene (Ablauf als Bildfolge)"),
                         ("uebergaenge", "Uebergaenge (Bilder direkt um jeden Schnitt)"),
                         ("spuren", "Bewegungsspuren (was sich wohin bewegt hat)")]:
@@ -495,6 +497,11 @@ def main():
     if anker is None:
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
     print(f"Anker fertig nach {time.time() - t0:.0f} s")
+    try:
+        from gesamtbild import gesamtbild
+        gesamtbild(str(video), str(ordner), anker.get("schnitte", []))
+    except Exception as e:
+        print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)
