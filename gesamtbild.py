@@ -15,6 +15,8 @@ import sys
 import cv2
 import numpy as np
 
+from scripts.bilddatei import schreibe_bild
+
 SCHRITTE_S = [0.1, 0.2, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 60]
 
 
@@ -85,7 +87,7 @@ def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_brei
                 f"{len(bilder)} Bilder  |  roter Rand = erstes Bild nach einem Schnitt",
                 (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (235, 235, 235), 1, cv2.LINE_AA)
     pfad_raster = os.path.join(ordner, "gesamtbild.png")
-    cv2.imwrite(pfad_raster, np.vstack([kopf, raster]))
+    schreibe_bild(pfad_raster, np.vstack([kopf, raster]))
 
     # Zeitscheibe: auf hoechstens 2400 px Breite bringen, Schnitte als rote Striche oben
     scheibe = np.hstack(spalten_scheibe)
@@ -101,7 +103,7 @@ def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_brei
         leiste[18:24, x] = (200, 200, 200)
         cv2.putText(leiste, f"{t:g}s", (x + 3, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1, cv2.LINE_AA)
     pfad_scheibe = os.path.join(ordner, "zeitscheibe.png")
-    cv2.imwrite(pfad_scheibe, np.vstack([leiste, scheibe]))
+    schreibe_bild(pfad_scheibe, np.vstack([leiste, scheibe]))
     return {"bilder": len(bilder), "schritt_s": schritt, "gesamtbild": pfad_raster, "zeitscheibe": pfad_scheibe}
 
 
