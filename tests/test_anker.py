@@ -385,6 +385,18 @@ def main():
     pruefe("--ohne-klang: nur Messwerte", dK2["ton"]["klang"]["modell"] is None and dK2["ton"]["klang"]["gehoert"] is None)
     pruefe("woerter-Feld vorhanden (Liste)", isinstance(dK["ton"].get("woerter"), list))
 
+    # ---- Kurzes Standbild (1 s, 0 Schnitte): muss als ruhig bewertet werden
+    kurz_vid = os.path.join(AUS, "kurz_still.mp4")
+    kurz_frames = [np.full((H, W, 3), (60, 80, 100), dtype=np.uint8) for _ in range(FPS)]
+    w_kurz = cv2.VideoWriter(kurz_vid, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    for fr in kurz_frames:
+        w_kurz.write(fr)
+    w_kurz.release()
+    dKurz = anker.analysiere(kurz_vid, os.path.join(AUS, "kurz_still"), sprache=False, klang=False, musik=False)
+    pruefe("Kurzes Standbild (1s): 0 Schnitte", len(dKurz["schnitte"]) == 0, str(dKurz["schnitte"]))
+    pruefe("Kurzes Standbild (1s): 1 Szene in anzahl", dKurz["schnittrhythmus"]["anzahl"] == 1, str(dKurz["schnittrhythmus"]))
+    pruefe("Kurzes Standbild (1s): Rhythmus ruhig", dKurz["schnittrhythmus"]["einschaetzung"] == "ruhig", str(dKurz["schnittrhythmus"]))
+
     schlecht = [n for n, ok in ergebnisse if not ok]
     print("\n%d Pruefungen, %d fehlgeschlagen" % (len(ergebnisse), len(schlecht)))
     return 1 if schlecht else 0

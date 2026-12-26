@@ -371,7 +371,7 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
          "und kann falsch sein. *Gefuehl / Erinnert* ist frei assoziiert. Bei Zweifel die Bilder ansehen.", "",
          "## Gemessen", "",
          f"- Laenge {v['dauer']:.1f} s, {v['breite']}x{v['hoehe']}, {v['fps']:.0f} Bilder/s, {'mit' if v.get('hat_ton') else 'ohne'} Ton",
-         f"- Schnitte: {rh.get('anzahl', len(anker.get('schnitte', [])))}, Rhythmus **{rh.get('einschaetzung', '?')}**"
+         f"- Schnitte: {len(anker.get('schnitte', []))}, Rhythmus **{rh.get('einschaetzung', '?')}**"
          f" (Szene im Mittel {rh.get('median_dauer', '?')} s, kuerzeste {rh.get('kuerzeste', '?')} s, laengste {rh.get('laengste', '?')} s)"]
     z[6:6] = angaben_zeilen(ordner)
     if ton:
