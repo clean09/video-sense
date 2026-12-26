@@ -519,6 +519,18 @@ def main():
     print(f"Fertig nach {time.time() - t0:.0f} s")
     print(f"BERICHT: {bericht}")
     print(f"UEBERSICHT: {ordner / 'zeitachse.png'}")
+    try:
+        from aufraeumen import groesse, loesche, mb
+        print(f"AUSGABE: {ordner} ({mb(groesse(ordner))}). Nicht mehr gebraucht? "
+              f"python aufraeumen.py \"{ordner}\" loescht sie, --nur-bilder behaelt den Bericht.")
+        if sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get("VIDEO_SENSE_NICHT_FRAGEN"):
+            antwort = input("Ausgabe behalten? [J = behalten / n = loeschen / b = nur Bericht behalten] ").strip().lower()
+            if antwort in ("n", "nein", "no"):
+                loesche(ordner)
+            elif antwort in ("b", "bericht"):
+                loesche(ordner, nur_bilder=True)
+    except (EOFError, KeyboardInterrupt):
+        pass
 
 
 if __name__ == "__main__":

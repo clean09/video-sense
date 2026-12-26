@@ -70,3 +70,15 @@ Rules:
 - Developed and tested on Windows; macOS/Linux paths are written to work but have had less testing.
 
 Further: `references/hidden-shapes.md`, `references/report-guide.md`, `references/optional-extras.md` (helper model, taste trainer, scrolling reels, tests).
+
+## Clean up at the end
+
+One run leaves 50 to 500 MB of images. After you have written about the video, ask the user in one line whether they still need the output folder (printed as `AUSGABE:` at the end of the run). If not, delete it:
+
+```
+python <ROOT>/scripts/run.py aufraeumen "<output folder>"              # delete everything
+python <ROOT>/scripts/run.py aufraeumen --nur-bilder "<output folder>" # keep bericht.md and anker.json
+python <ROOT>/scripts/run.py aufraeumen                                # list all output folders with size
+```
+
+Only delete after the user said so. It removes only folders that contain `anker.json` or `bericht.md`.
