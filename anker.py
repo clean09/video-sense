@@ -770,7 +770,7 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True):
     schnitte = [r(c / fps) for c in cuts]
     durs = np.array([b - a for a, b in szenen_zeit])
     pro10 = len(szenen) / dauer * 10.0
-    if pro10 < 2.0:
+    if not schnitte or pro10 < 2.0:
         einsch = "ruhig"
     elif pro10 < 5.0:
         einsch = "mittel"

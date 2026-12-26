@@ -8,6 +8,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import erleben  # noqa: E402
 
 
+class BerichtSchnitteTest(unittest.TestCase):
+    def test_bericht_zaehlt_schnitte_statt_szenen(self):
+        for schnitte in ([], [2.2]):
+            with self.subTest(schnitte=schnitte), tempfile.TemporaryDirectory() as tmp:
+                anker = {
+                    "video": {"dauer": 8, "breite": 320, "hoehe": 240, "fps": 25},
+                    "schnitte": schnitte,
+                    "szenen": [],
+                    "schnittrhythmus": {"anzahl": len(schnitte) + 1, "einschaetzung": "ruhig"},
+                }
+                bericht = erleben.schreibe_bericht("test.mp4", Path(tmp), anker, None, None)
+                zeilen = bericht.read_text(encoding="utf-8").splitlines()
+                zeile = next(z for z in zeilen if z.startswith("- Schnitte:"))
+                self.assertTrue(
+                    zeile.startswith(f"- Schnitte: {len(schnitte)}, Rhythmus **ruhig**"),
+                    zeile,
+                )
+
+
 class BerichtBeatTest(unittest.TestCase):
     def musikzeile(self, schnitte, anteil):
         anker = {

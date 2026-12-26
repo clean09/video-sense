@@ -1,7 +1,11 @@
 """Model answers split into clean fields, with or without markdown bold."""
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -9,6 +13,38 @@ sys.path.insert(0, str(ROOT))
 import strom  # noqa: E402
 
 GANZES = ["BOGEN", "WENDEPUNKTE", "STIMMUNG", "HANDSCHRIFT", "ANTWORT"]
+
+
+class GanzesSchnitteTest(unittest.TestCase):
+    def test_ganzes_prompt_zaehlt_schnitte_statt_szenen(self):
+        for schnitte in ([], [2.2]):
+            with self.subTest(schnitte=schnitte), tempfile.TemporaryDirectory() as tmp:
+                ordner = Path(tmp)
+                anker = {
+                    "video": {"dauer": 8, "breite": 320, "hoehe": 240},
+                    "szenen": [],
+                    "schnitte": schnitte,
+                    "schnittrhythmus": {"anzahl": len(schnitte) + 1, "einschaetzung": "ruhig"},
+                }
+                (ordner / "anker.json").write_text(json.dumps(anker), encoding="utf-8")
+                pipe = Mock()
+                pipe.generate.return_value = SimpleNamespace(texts=["BOGEN: Test."])
+                modelle = {
+                    "openvino": SimpleNamespace(Tensor=lambda frames: frames),
+                    "openvino_genai": SimpleNamespace(
+                        VLMPipeline=Mock(return_value=pipe), VideoMetadata=SimpleNamespace,
+                    ),
+                }
+                with (
+                    patch.dict(sys.modules, modelle),
+                    patch.object(strom, "lies_frames", return_value=[0]),
+                    patch.object(strom, "PROFIL", ordner / "profil.md"),
+                    patch.object(strom, "BEISPIELE", ordner / "beispiele.json"),
+                ):
+                    strom.erlebe("test.mp4", ordner, log=lambda _: None)
+
+                prompt = pipe.generate.call_args.args[0]
+                self.assertIn(f"Gemessen: {len(schnitte)} Schnitte, Schnittrhythmus ruhig", prompt)
 
 
 class ZerlegeTest(unittest.TestCase):

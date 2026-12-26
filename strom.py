@@ -243,7 +243,7 @@ def erlebe(video, ausgabe, frage=None, log=print):
     prompt = (
         f"Du hast dieses Video ({v['dauer']:.1f} s) gerade Stueck fuer Stueck gesehen. Jetzt siehst du es noch einmal als Ganzes.\n\n"
         f"Deine Notizen:\n{verlauf}\n\n"
-        f"Gemessen: {rh.get('anzahl', '?')} Schnitte, Schnittrhythmus {rh.get('einschaetzung', '?')}"
+        f"Gemessen: {len(anker.get('schnitte', []))} Schnitte, Schnittrhythmus {rh.get('einschaetzung', '?')}"
         + (f", Musik etwa {ton.get('tempo_bpm')} BPM, {round(100 * ((ton.get('schnitte_auf_beat') or {}).get('anteil') or 0))} % der Schnitte auf dem Beat" if ton.get('tempo_bpm') else ", kein hoerbarer Ton")
         + ".\n" + (f"\nDer Zuschauer: {profil}\n" if profil else "")
         + (f"\nFrage des Zuschauers: {frage}\n" if frage else "") +
