@@ -10,6 +10,15 @@ SCRIPT = Path(__file__).resolve().parents[1] / "bewegungsbild.py"
 
 
 class CliTest(unittest.TestCase):
+    def test_english_help_and_missing_arguments(self):
+        help_result = subprocess.run([sys.executable, str(SCRIPT), "--help"],
+                                     capture_output=True, text=True, check=True)
+        self.assertIn("motion", help_result.stdout)
+        self.assertIn("output directory", help_result.stdout)
+        missing = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("OUTPUT_DIR", missing.stderr)
+
     def test_invalid_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

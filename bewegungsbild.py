@@ -1,17 +1,17 @@
-﻿"""Macht sichtbar, was nur in der Bewegung steckt.
+﻿"""Reveal shapes hidden in the motion of video noise.
 
-Manche Videos zeigen in jedem Einzelbild nur Rauschen; eine Form oder Schrift entsteht erst, weil sich die
-Punkte innen anders bewegen als aussen. Ein Standbild zeigt davon nichts. Dieses Skript misst fuer jeden
-Bildpunkt die mittlere Bewegungsrichtung ueber die Zeit und malt sie als Bild: gleiche Richtung = gleiche Farbe.
+A single frame may look like random dots. When the dots inside a shape move
+differently from the ones outside it, their average motion reveals the shape.
 
-Aufruf:  python bewegungsbild.py <video> <ausgabeordner> [--ausschnitt x,y,b,h] [--von s] [--bis s] [--verlauf]
-         --verlauf: viele kurze Zeitfenster nebeneinander (verlauf.png), fuer Formen, die sich selbst bewegen
-Import:  from bewegungsbild import bewegungsbild; d = bewegungsbild(video, ordner)
+Usage: python bewegungsbild.py VIDEO OUTPUT_DIR [--ausschnitt x,y,width,height]
+       [--von seconds] [--bis seconds] [--verlauf]
+Import: from bewegungsbild import bewegungsbild; d = bewegungsbild(video, ordner)
 
-Schreibt bewegungsbild.png (Richtung als Farbe, Staerke als Helligkeit), bewegung_x.png, bewegung_y.png
-(Grauwert: hell = nach rechts bzw. unten, dunkel = nach links bzw. oben), stetigkeit.png (hell = bewegt sich
-immer gleich, dunkel = flimmert) und zeitfenster.png (sechs kurze Abschnitte nebeneinander, fuer wandernde
-Formen) und gibt Kennzahlen zurueck.
+The function returns measurements and writes bewegungsbild.png (hue shows
+direction, brightness shows strength), bewegung_x.png and bewegung_y.png
+(brighter means right or down), stetigkeit.png (brighter means steadier motion)
+and zeitfenster.png (six snapshots). Use --verlauf for a strip of shorter
+time windows in verlauf.png to follow shapes that move across the frame.
 """
 import argparse
 import math
@@ -579,12 +579,13 @@ def _ausschnitt(text):
 
 def main(argv=None):
     parser = _ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("video")
-    parser.add_argument("ordner")
-    parser.add_argument("--ausschnitt", type=_ausschnitt, metavar="x,y,b,h")
-    parser.add_argument("--von", type=float, default=0.0, metavar="s")
-    parser.add_argument("--bis", type=float, metavar="s")
-    parser.add_argument("--verlauf", action="store_true")
+    parser.add_argument("video", metavar="VIDEO", help="input video file")
+    parser.add_argument("ordner", metavar="OUTPUT_DIR", help="output directory for motion maps")
+    parser.add_argument("--ausschnitt", type=_ausschnitt, metavar="x,y,width,height",
+                        help="crop to a rectangle in pixels")
+    parser.add_argument("--von", type=float, default=0.0, metavar="s", help="start time in seconds")
+    parser.add_argument("--bis", type=float, metavar="s", help="end time in seconds")
+    parser.add_argument("--verlauf", action="store_true", help="show short time windows side by side")
     args = parser.parse_args(argv)
     if not os.path.isfile(args.video):
         parser.error("Videodatei nicht gefunden")
