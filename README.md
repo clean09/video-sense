@@ -2,6 +2,10 @@
 
 **video-sense measures a video's rhythm, cuts, motion and music, so that an AI agent, or a human, can understand the video as a whole instead of frame by frame.**
 
+**[How it works](docs/HOW-IT-WORKS.md)**, in one picture and plain words:
+
+![How video-sense reads a video: a cache check, eight measuring lanes on one timeline, images and a report, then the AI recognises the rest itself](docs/how-it-works.svg)
+
 ![The 12-second demo clip at a glance: one frame every half second, and below it the time slice with hard cuts and a pulsing circle](docs/example-overview.png)
 
 *A generated 12-second clip at a glance. Top: one frame every 0.5 s, a red edge marks the first frame after a cut. Bottom: the middle column of every frame side by side. The frame grid makes the circle look still; the time slice shows it pulsing twice a second, on the beat.*
