@@ -66,6 +66,7 @@ ANKER = {"video": {"dauer": 6, "breite": 64, "hoehe": 48, "fps": 25}, "schnitte"
          "schnittrhythmus": {}, "ton": {"woerter": [{"wort": "hallo", "start": 1.3, "ende": 1.6}]}}
 
 with tempfile.TemporaryDirectory() as t:
+    t = str(Path(t).resolve())  # tempfile may give a short or symlinked path
     ordner = Path(t)
     # One download call writes video, metadata and subtitles; hole_angaben reads the metadata file.
     info = {"webpage_url": "https://example.com/v", "extractor_key": "Example", "uploader": "anna",

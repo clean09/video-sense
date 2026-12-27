@@ -49,6 +49,7 @@ def kern(bericht):
 
 
 with tempfile.TemporaryDirectory() as t:
+    t = str(Path(t).resolve())  # tempfile may give a short or symlinked path
     video, aus = Path(t) / "clip.mp4", Path(t) / "aus"
     clip(video, "red")
 
@@ -115,6 +116,7 @@ def im_prozess(video, aus, ersetzt, *mehr):
 
 os.environ["VIDEO_SENSE_NICHT_FRAGEN"] = "1"
 with tempfile.TemporaryDirectory() as t:
+    t = str(Path(t).resolve())  # tempfile may give a short or symlinked path
     video, aus = Path(t) / "clip.mp4", Path(t) / "aus"
     clip(video, "red")
     ausfaelle = {

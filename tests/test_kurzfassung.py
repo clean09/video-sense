@@ -57,6 +57,7 @@ class KurzfassungTest(unittest.TestCase):
 
     def bericht(self, anker, motion=None, bilder=()):
         with tempfile.TemporaryDirectory() as tmp:
+            tmp = str(Path(tmp).resolve())  # tempfile may give a short or symlinked path
             ordner = Path(tmp)
             for b in bilder:
                 (ordner / b).parent.mkdir(parents=True, exist_ok=True)
@@ -134,6 +135,7 @@ class StufeTest(unittest.TestCase):
 class AusschnittTest(unittest.TestCase):
     def test_close_up_has_map_and_frame_side_by_side(self):
         with tempfile.TemporaryDirectory() as t:
+            t = str(Path(t).resolve())  # tempfile may give a short or symlinked path
             video = str(Path(t) / "v.mp4")
             aus = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"mp4v"), 10, (320, 240))
             for _ in range(20):
@@ -156,6 +158,7 @@ class AusschnittTest(unittest.TestCase):
 class SynthetischerClipTest(unittest.TestCase):
     def test_glance_appears_for_a_synthetic_clip(self):
         with tempfile.TemporaryDirectory() as t:
+            t = str(Path(t).resolve())  # tempfile may give a short or symlinked path
             video, ordner = Path(t) / "clip.mp4", Path(t) / "aus"
             subprocess.run(["ffmpeg", "-v", "error", "-y",
                             "-f", "lavfi", "-i", "testsrc=size=160x120:rate=25:duration=2",

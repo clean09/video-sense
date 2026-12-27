@@ -42,6 +42,7 @@ MOTION = {
 class MotionAbschnittTest(unittest.TestCase):
     def bericht(self, motion):
         with tempfile.TemporaryDirectory() as tmp:
+            tmp = str(Path(tmp).resolve())  # tempfile may give a short or symlinked path
             pfad = erleben.schreibe_bericht("test.mp4", Path(tmp), ANKER, None, None, motion)
             return pfad.read_text(encoding="utf-8")
 
