@@ -59,6 +59,19 @@ class PruefAbschnitteTest(unittest.TestCase):
         self.assertEqual(erleben.pruef_abschnitte({"szenen": []}), [])
 
 
+class BerichtBilderTest(unittest.TestCase):
+    def test_only_existing_images_are_listed(self):
+        anker = {"video": {"dauer": 2, "breite": 64, "hoehe": 48, "fps": 10}, "szenen": []}
+        bilder = ("zeitachse.png", "gesamtbild.png", "zeitscheibe.png")
+        for name in bilder:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                ordner = Path(tmp)
+                (ordner / name).touch()
+                pfad = erleben.schreibe_bericht("test.mp4", ordner, anker, None, None)
+                bericht = pfad.read_text(encoding="utf-8")
+                self.assertEqual([b for b in bilder if b in bericht], [name])
+
+
 class TextMitZeitenTest(unittest.TestCase):
     def test_words_grouped_into_lines(self):
         woerter = [

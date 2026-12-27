@@ -17,6 +17,7 @@ import numpy as np
 
 from erleben import zeit
 from scripts.bilddatei import schreibe_bild
+from scripts.videodatei import oeffne_video
 
 SCHRITTE_S = [0.1, 0.2, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 60]
 
@@ -29,12 +30,14 @@ def _schritt(dauer, kacheln):
     return dauer / kacheln
 
 
-def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_breite=240, scheibe_hoehe=360):
+def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_breite=240, scheibe_hoehe=360, *, dauer=None):
+    """Use the measured duration from anker when the container has no frame count."""
     os.makedirs(ordner, exist_ok=True)
-    cap = cv2.VideoCapture(str(video))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    dauer = n / fps if n else 0
+    if dauer is not None and dauer <= 0:
+        dauer = None
+    cap, fps, n = oeffne_video(video, bis=dauer)
+    if n > 0 or dauer is None:
+        dauer = n / fps
     if dauer <= 0:
         cap.release()
         return None

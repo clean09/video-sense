@@ -308,9 +308,9 @@ def rauschbereich(video, von, bis):
     Anteil der Bildpunkte mit starkem Feinkontrast je Block (erst dicht, dann fuer spaerliche Punkte lockerer). Gibt [x, y, b, h] oder None (kein Rechteck / ganzes Bild)."""
     import cv2
     import numpy as np
-    cap = cv2.VideoCapture(str(video))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    cap.set(cv2.CAP_PROP_POS_FRAMES, int((von + bis) / 2 * fps))
+    from scripts.videodatei import oeffne_video, zum_bild
+    cap, fps, _ = oeffne_video(video, bis)
+    zum_bild(cap, int((von + bis) / 2 * fps))
     ok, bild = cap.read()
     cap.release()
     if not ok:
@@ -371,8 +371,10 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
                 vor = ziel / "_vor"
                 v = versteckt(str(video), str(vor), von, bis, ausschnitt, schnell=True)
                 shutil.rmtree(vor, ignore_errors=True)
+                if v is None:
+                    continue
                 geprueft += 1
-                if not v or not v["versteckt"]:
+                if not v["versteckt"]:
                     continue
                 if voll >= max_voll:
                     weitere.append(f"{von:.1f}-{bis:.1f}")
@@ -393,7 +395,9 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
                 print(f"Hinweis: Pruefung {von:.1f}-{bis:.1f} s fehlgeschlagen: {e}", file=sys.stderr)
         if weitere and VERBORGEN_TREFFER:
             VERBORGEN.append("- Weitere Abschnitte mit Treffer in der Vorpruefung (nicht voll gerechnet), Sekunden: " + ", ".join(weitere))
-        if not VERBORGEN_TREFFER:
+        if not geprueft:
+            VERBORGEN.append("- Keine Abschnitte auf versteckte Formen geprueft.")
+        elif not VERBORGEN_TREFFER:
             VERBORGEN[:] = [f"- Keine versteckte Form gefunden, geprueft: {geprueft} Abschnitte (Szenen oder Teile langer Szenen)."]
     except Exception as e:
         print(f"Hinweis: Suche nach versteckter Form fehlgeschlagen: {e}", file=sys.stderr)
@@ -467,10 +471,14 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
             z += [f"- **Achtung, Widerspruch:** {w}" for w in e["widerspruch"]]
             z.append("")
 
-    z += ["## Bilder zum Ansehen", "",
-          f"- Zuerst die Uebersicht: `{ordner / 'zeitachse.png'}`",
-          f"- Das ganze Video auf einen Blick (Bilder in festem Abstand, roter Rand = neue Szene): `{ordner / 'gesamtbild.png'}`",
-          f"- Zeitscheibe (mittlere Spalte jedes Bildes nebeneinander; harte Kanten = Schnitte, schraege Streifen = Bewegung): `{ordner / 'zeitscheibe.png'}`"]
+    z += ["## Bilder zum Ansehen", ""]
+    for datei, text in [
+        ("zeitachse.png", "Zuerst die Uebersicht"),
+        ("gesamtbild.png", "Das ganze Video auf einen Blick (Bilder in festem Abstand, roter Rand = neue Szene)"),
+        ("zeitscheibe.png", "Zeitscheibe (mittlere Spalte jedes Bildes nebeneinander; harte Kanten = Schnitte, schraege Streifen = Bewegung)"),
+    ]:
+        if (ordner / datei).is_file():
+            z.append(f"- {text}: `{ordner / datei}`")
     for unter, text in [("streifen", "Zeitstreifen pro Szene (Ablauf als Bildfolge)"),
                         ("uebergaenge", "Uebergaenge (Bilder direkt um jeden Schnitt)"),
                         ("spuren", "Bewegungsspuren (was sich wohin bewegt hat)")]:
@@ -536,7 +544,7 @@ def main():
     print(f"Anker fertig nach {time.time() - t0:.0f} s")
     try:
         from gesamtbild import gesamtbild
-        gesamtbild(str(video), str(ordner), anker.get("schnitte", []))
+        gesamtbild(str(video), str(ordner), anker.get("schnitte", []), dauer=anker["video"]["dauer"])
     except Exception as e:
         print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
     if not a.ohne_verborgen:

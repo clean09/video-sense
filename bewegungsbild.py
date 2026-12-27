@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 
 from scripts.bilddatei import lese_bild, schreibe_bild
+from scripts.videodatei import oeffne_video, zum_bild
 
 
 MIN_FLUSS = 0.02    # Pixel pro Bild: darunter gilt ein Bildpunkt als ruhend (sonst ist Stetigkeit = 0/0 = Zufall)
@@ -37,15 +38,15 @@ def _halb_karten(einzeln, teil, g=3.0):
 
 def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=240, breite_max=720, fenster=6, roh=False, fein=False):
     os.makedirs(ordner, exist_ok=True)
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap, fps, n = oeffne_video(video, bis)
     erstes = int(von * fps)
-    letztes = min(n - 1, int(bis * fps)) if bis else n - 1
+    letztes = int(bis * fps) if bis is not None else n - 1
+    if n > 0:
+        letztes = min(n - 1, letztes)
     schritt = max(1, (letztes - erstes) // max_paare)
 
     stand = {"pos": None, "nr": None, "bild": None}
-    cap.set(cv2.CAP_PROP_POS_FRAMES, erstes)
+    zum_bild(cap, erstes)
     stand["pos"] = erstes
 
     def lies(i):
@@ -160,12 +161,11 @@ def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=30
     Rueckgabe "roh_a"/"roh_b": dieselben Karten aus der ersten bzw. zweiten Haelfte der Bilder (Halbierungsprobe).
     """
     os.makedirs(ordner, exist_ok=True)
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    cap, fps, anzahl = oeffne_video(video, bis)
     start = int(von * fps)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+    zum_bild(cap, start)
     grenze_n = int(((bis - von) if bis else 1e9) * fps)
-    vorhanden = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) - start
+    vorhanden = anzahl - start
     soll_n = max(4, min(max_bilder, grenze_n, vorhanden if vorhanden > 0 else max_bilder))
     halb = soll_n // 2                                     # ab hier zaehlen die Bilder zur zweiten Haelfte
     vor1 = vor2 = None
@@ -244,9 +244,8 @@ def verlauf(video, ordner, ausschnitt=None, von=0.0, bis=None, fenster_s=0.2, ma
     Kurze Fenster (0.2 s) verschmieren eine schnelle Form weniger, sind dafuer etwas verrauschter.
     """
     os.makedirs(ordner, exist_ok=True)
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    ende = bis if bis else cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+    cap, fps, n = oeffne_video(video, bis)
+    ende = bis if bis is not None else n / fps
     cap.release()
     anzahl = int((ende - von) / fenster_s)
     if anzahl < 1:
@@ -380,11 +379,10 @@ def zuverlaessigkeit(a, b, rand=None):
 def _lies_bilder(video, von, bis, ausschnitt, n, groesse):
     """n gleichmaessig verteilte Bilder aus [von, bis], auf groesse=(breite, hoehe) gebracht (BGR, float32).
     Ein Sprung, dann fortlaufend gelesen (jeder Sprung kostet bei langen GOPs viel)."""
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    ende = bis if bis else cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+    cap, fps, anzahl = oeffne_video(video, bis)
+    ende = bis if bis is not None else anzahl / fps
     nummern = sorted({int(t * fps) for t in np.linspace(von, max(von, ende - 1.0 / fps), n)})
-    cap.set(cv2.CAP_PROP_POS_FRAMES, nummern[0])
+    zum_bild(cap, nummern[0])
     pos = nummern[0]
     aus = []
     for nr in nummern:
@@ -406,10 +404,9 @@ def _lies_bilder(video, von, bis, ausschnitt, n, groesse):
 def textur_karte(video, von, bis, ausschnitt=None):
     """Wo das Einzelbild viele Kanten hat (Gradientenenergie, geglaettet). Bewegt sich das Rauschen als Ganzes, folgen die
     Wechsel-Karten diesem Kantenmuster -- das ist dann keine versteckte Form, sondern nur das Rauschbild selbst."""
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    mitte = (von + (bis if bis else cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps)) / 2
-    cap.set(cv2.CAP_PROP_POS_FRAMES, int(mitte * fps))
+    cap, fps, n = oeffne_video(video, bis)
+    mitte = (von + (bis if bis is not None else n / fps)) / 2
+    zum_bild(cap, int(mitte * fps))
     ok, bild = cap.read()
     cap.release()
     if not ok:
