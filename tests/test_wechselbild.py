@@ -103,7 +103,8 @@ def main():
     cv2.imwrite(os.path.join(AUS, "uebersicht.png"), cv2.resize(np.vstack([titel] + kacheln), None, fx=0.6, fy=0.6,
                                                                interpolation=cv2.INTER_AREA))
     for z in zeilen:
-        print(f"{z[0]:7} {z[1]:42} Korn {z[2]}  Karte {z[3]:5} Kontrast {z[4]:6.1f}  Treffer {('%.2f' % z[5]) if z[5] is not None else '-'}")
+        print(f"{z[0]:7} {z[1]:42} Korn {z[2]}  Karte {z[3]:5} Kontrast {z[4]:6.1f}  Treffer {('%.2f' % z[5]) if z[5] is not None else '-'}"
+              + (f"  groesster Teil {z[6]:.2f}" if z[5] is None else ""))
     print("UEBERSICHT:", os.path.join(AUS, "uebersicht.png"))
     # Mindestwerte je Fall, 0.05 unter den Werten aus dem CI-Lauf auf main
     # (katze 0.99, stern 0.97, linien 0.87). "nichts versteckt" hat keine Form und bekommt keine Schwelle.

@@ -138,7 +138,7 @@ def main():
     for z in zeilen:
         print(f"{z[0]:22} {z[1]:28} Mittel {z[2]:.2f}  schlechtestes {z[3]:.2f}  ({z[4]} Fenster)")
     print("UEBERSICHT:", os.path.join(AUS, "uebersicht.png"))
-    # Mindestwerte je Fall: Mittel und schlechtestes Fenster, 0.05 unter den Werten aus dem CI-Lauf auf main.
+    # Mindestwerte je Fall: Mittel und schlechtestes Fenster, 0.05 bzw. 0.10 unter den Werten aus dem CI-Lauf auf main.
     mindest = {
         ("Punkte gegenlaeufig", "zieht quer (60 px/s)"): (0.86, 0.79),
         ("Punkte gegenlaeufig", "kreist"): (0.84, 0.75),
