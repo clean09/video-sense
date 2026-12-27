@@ -1,54 +1,54 @@
 # -*- coding: utf-8 -*-
-"""tonbild.py - Passung von Bild und Ton.
+"""tonbild.py - Match between picture and sound.
 
-Misst, ob Dinge im Bild (Einsaetze, Blitze, Schnitte, Wort-Einblendungen) zu denselben Zeiten
-passieren wie Dinge im Ton (Onsets: Schlaege, Silben, Klicks).
+Measures whether things in the picture (cuts, flashes, edits, word overlays) happen at the same
+times as things in the sound (onsets: beats, syllables, clicks).
 
-Ablauf:
-  1. bild_ereignisse(klein, fps)  -> Zeitpunkte, an denen im Bild etwas einsetzt
-  2. ton_ereignisse(y, sr)        -> Onset-Huellkurve + Onset-Zeiten
-  3. passung(...)                 -> Versatz (Kreuzkorrelation), Treffer, Zufallsvergleich, Einschaetzung
+Flow:
+  1. bild_ereignisse(klein, fps)  -> points in time when something starts in the picture
+  2. ton_ereignisse(y, sr)        -> onset envelope + onset times
+  3. passung(...)                 -> offset (cross-correlation), hits, random comparison, assessment
 
-Alle Zeiten in Sekunden, Bild und Ton auf derselben Zeitbasis (Videostart = 0).
+All times in seconds, picture and sound on the same time base (video start = 0).
 """
 import math
 
 import numpy as np
 
-# ---------------------------------------------------------------- Konstanten
-BILD_MAX_HZ = 30.0          # Bilddifferenz hoechstens mit 30 Bildern pro Sekunde
-MIN_ABSTAND = 0.12          # Mindestabstand zweier Bild-Ereignisse (s)
-TON_MIN_ABSTAND = 0.05      # Mindestabstand zweier Ton-Ereignisse (s)
-TON_PROM = 0.35             # Mindest-Prominenz der Onset-Spitzen als Anteil der 99-%-Marke der Huellkurve (0,12 gab 6-8 Ereignisse/s,
-                            # dann trifft fast jeder Zufall; 0,35 gibt ca. 4-5/s bei dichter Musik)
-BILD_PROM_REL = 0.15        # Mindest-Prominenz der Bild-Spitzen: 15 % der 99-%-Marke der Anstiegskurve, mind. 3 Grauwerte
-TON_N_FFT = 512             # kurzes Fenster -> zeitlich genaue Onsets (~12 ms)
-TON_HOP = 128               # 5,8 ms bei 22050 Hz
-GRID_HZ = 100               # Zeitraster der Kreuzkorrelation (10 ms)
-VERSATZ_MAX_MS = 150        # Suchbereich fuer den Versatz
-TOLERANZ_S = 0.070          # Treffer, wenn Ton-Ereignis innerhalb +-70 ms (nach Abzug des Versatzes)
-# Zufallsvergleich mit dem EINMAL geschaetzten Versatz (False) oder mit neu geschaetztem Versatz je Verschiebung (True).
-# Gewaehlt (an synthetischen Videos, vor der Auswertung an Nutzerdaten): False. Mit True wuerde ein streng
-# periodischer Beat-auf-Beat-Schnitt (120 BPM, Blitz auf jedem Klick) als "kaum" gelten, weil sich jede
-# verschobene Phase ueber +-150 ms Versatz wieder auf den Beat legen laesst. Nachteil von False: Der Versatz ist
-# an den echten Daten angepasst, an den Zufallsdaten nicht; bei dichtem, unabhaengigem Ton ist die echte Quote
-# dadurch leicht zu hoch (synthetisch dicht-unabhaengig: z ca. 1,6, deshalb locker erst ab z >= 2).
+# ---------------------------------------------------------------- Constants
+BILD_MAX_HZ = 30.0          # picture difference at most 30 frames per second
+MIN_ABSTAND = 0.12          # minimum distance between two picture events (s)
+TON_MIN_ABSTAND = 0.05      # minimum distance between two sound events (s)
+TON_PROM = 0.35             # minimum prominence of onset peaks as a fraction of the 99% mark of the envelope (0.12 gave 6-8 events/s,
+                            # then almost every random match hits; 0.35 gives about 4-5/s with dense music)
+BILD_PROM_REL = 0.15        # minimum prominence of picture peaks: 15 % of the 99% mark of the rise curve, at least 3 gray values
+TON_N_FFT = 512             # short window -> temporally accurate onsets (~12 ms)
+TON_HOP = 128               # 5.8 ms at 22050 Hz
+GRID_HZ = 100               # time grid of the cross-correlation (10 ms)
+VERSATZ_MAX_MS = 150        # search range for the offset
+TOLERANZ_S = 0.070          # hit when sound event is within +-70 ms (after subtracting the offset)
+# Random comparison with the offset estimated ONCE (False) or with a newly estimated offset per shift (True).
+# Chosen (on synthetic videos, before evaluation on user data): False. With True, a strictly
+# periodic beat-on-beat cut (120 BPM, flash on every click) would count as "kaum", because every
+# shifted phase can be laid back on the beat via +-150 ms offset. Disadvantage of False: the offset is
+# adapted to the real data, not to the random data; with dense, independent sound the real rate
+# is therefore slightly too high (synthetically dense-independent: z about 1.6, hence lenient only from z >= 2).
 NULL_NEU_SCHAETZEN = False
-N_ZUFALL = 300              # zyklische Zufalls-Verschiebungen
+N_ZUFALL = 300              # cyclic random shifts
 MIN_SHIFT_S = 0.3
 MIN_BILD_EREIGNISSE = 6
-STUMM_SCHWELLE = 0.003      # groesster Betrag im Signal darunter: praktisch kein Ton
+STUMM_SCHWELLE = 0.003      # largest magnitude in the signal below this: practically no sound
 
-# ---------------------------------------------------------------- Schwellen der Einschaetzung
-# Festgelegt VOR der Auswertung an den Nutzer-Entscheidungen, danach nicht mehr veraendert.
-# d = treffer_anteil - zufall_anteil (Abstand zum Zufall in Anteilspunkten)
-#   "eng":    treffer_anteil >= 0.60 und d >= 0.25 und (z >= 3 oder d >= 0.40)
-#   "locker": treffer_anteil >= 0.40 und d >= 0.10 und z >= 2.0   (synthetisch unabhaengig + dicht ergibt z ca. 1,6)
-#   sonst:    "kaum"
-#   weniger als 6 Bild-Ereignisse (oder keine Ton-Ereignisse): "zu wenig Ereignisse"
-# Begruendung "d >= 0.40" als Alternative zu z: Streng periodische Muster (Beat auf Beat) koennen
-# durch zyklisches Verschieben nur wenige verschiedene Phasen annehmen; z bleibt dort klein, obwohl
-# der Abstand zum Zufall gross ist. Der Abstand allein genuegt aber nie ohne Mindest-Trefferanteil.
+# ---------------------------------------------------------------- Assessment thresholds
+# Fixed BEFORE evaluation on user decisions, not changed afterwards.
+# d = treffer_anteil - zufall_anteil (distance from random in percentage points)
+#   "eng":    treffer_anteil >= 0.60 and d >= 0.25 and (z >= 3 or d >= 0.40)
+#   "locker": treffer_anteil >= 0.40 and d >= 0.10 and z >= 2.0   (synthetically independent + dense gives z about 1.6)
+#   else:     "kaum"
+#   fewer than 6 picture events (or no sound events): "zu wenig Ereignisse"
+# Rationale for "d >= 0.40" as an alternative to z: strictly periodic patterns (beat on beat) can
+# take only a few different phases through cyclic shifting; z stays small there, although
+# the distance from random is large. The distance alone is never enough without a minimum hit rate.
 ENG = {"anteil": 0.60, "d": 0.25, "z": 3.0, "d_allein": 0.40}
 LOCKER = {"anteil": 0.40, "d": 0.10, "z": 2.0}
 
@@ -58,10 +58,10 @@ def schwellen_text():
             "locker: Treffer >= 40 %, mind. 10 Punkte ueber Zufall und z >= 2; sonst kaum")
 
 
-# ---------------------------------------------------------------- Bild-Ereignisse
+# ---------------------------------------------------------------- Picture events
 def bild_ereignisse(klein, fps):
-    """klein: (n, h, w, 3) uint8 Bilder (alle Bilder des Videos), fps: Bildrate.
-    Gibt dict: zeiten (np.array, s), staerke (np.array), kurve (rise-Kurve), hz (effektive Rate)."""
+    """klein: (n, h, w, 3) uint8 images (all frames of the video), fps: frame rate.
+    Returns dict: zeiten (np.array, s), staerke (np.array), kurve (rise curve), hz (effective rate)."""
     n = len(klein)
     schritt = max(1, int(math.ceil(fps / BILD_MAX_HZ - 1e-6)))
     hz = fps / schritt
@@ -71,19 +71,19 @@ def bild_ereignisse(klein, fps):
     g = np.empty((len(idx),) + klein.shape[1:3], np.float32)
     for k, i in enumerate(idx):
         grau = klein[i].astype(np.float32).mean(axis=2)
-        # kleiner: 64 px lange Seite reicht, ausserdem leicht glaetten gegen Kompressionsrauschen
+        # smaller: 64 px long side is enough, also slightly smooth against compression noise
         g[k] = grau
     d = np.zeros(len(idx), np.float32)
     d[1:] = np.abs(g[1:] - g[:-1]).mean(axis=(1, 2))
-    # positiver Anstieg: Einsatz, nicht Dauer
+    # positive rise: onset, not duration
     rise = np.zeros_like(d)
     rise[1:] = np.maximum(0.0, d[1:] - d[:-1])
-    # Mindest-Prominenz: relativ zur Staerke der staerksten Einsaetze im Video (die MAD ist bei ruhigen Videos 0)
+    # minimum prominence: relative to the strength of the strongest onsets in the video (the MAD is 0 for calm videos)
     prom = max(3.0, BILD_PROM_REL * float(np.percentile(rise, 99)))
     from scipy.signal import find_peaks
     pk, _ = find_peaks(rise, prominence=prom)
-    # Mindestabstand 0,12 s: Der FRUEHERE Spitzenwert gewinnt, ausser der spaetere ist deutlich staerker
-    # (1,6-fach). So zaehlt bei einem kurzen Blitz (an/aus) der Einsatz, nicht das Ende.
+    # minimum distance 0.12 s: the EARLIER peak wins, unless the later one is clearly stronger
+    # (1.6x). Thus for a short flash (on/off) the onset counts, not the end.
     wahl = []
     for i in pk:
         if wahl and (i - wahl[-1]) / hz < MIN_ABSTAND - 1e-6:
@@ -96,13 +96,13 @@ def bild_ereignisse(klein, fps):
     return {"zeiten": zeiten, "staerke": rise[pk], "kurve": rise, "hz": hz}
 
 
-# ---------------------------------------------------------------- Ton-Ereignisse
+# ---------------------------------------------------------------- Sound events
 def ist_stumm(y):
     return y is None or len(y) == 0 or float(np.max(np.abs(y))) < STUMM_SCHWELLE
 
 
 def ton_ereignisse(y, sr):
-    """Onset-Huellkurve (librosa) und Onset-Zeiten. Gibt dict oder None (stumm)."""
+    """Onset envelope (librosa) and onset times. Returns dict or None (silent)."""
     import librosa
     from scipy.signal import find_peaks
     if ist_stumm(y):
@@ -122,7 +122,7 @@ def ton_ereignisse(y, sr):
     return {"zeiten": zeiten, "kurve": env, "hz": hz}
 
 
-# ---------------------------------------------------------------- Versatz
+# ---------------------------------------------------------------- Offset
 def _gauss(x, sigma):
     from scipy.ndimage import gaussian_filter1d
     return gaussian_filter1d(x, sigma, mode="constant")
@@ -155,8 +155,8 @@ def _ton_huelle(ton, n):
 
 
 def schaetze_versatz(bild_h, ton_h):
-    """Kreuzkorrelation im Bereich +-VERSATZ_MAX_MS. Positiv = Ton kommt SPAETER als das Bild.
-    Gibt (versatz_ms, korrelation)."""
+    """Cross-correlation in the range +-VERSATZ_MAX_MS. Positive = sound comes LATER than the picture.
+    Returns (versatz_ms, korrelation)."""
     m = int(VERSATZ_MAX_MS / 1000.0 * GRID_HZ)
     n = len(bild_h)
     werte = []
@@ -169,7 +169,7 @@ def schaetze_versatz(bild_h, ton_h):
     werte = np.array(werte)
     k = int(np.argmax(werte))
     off = float(k - m)
-    if 0 < k < len(werte) - 1:                      # parabolische Verfeinerung
+    if 0 < k < len(werte) - 1:                      # parabolic refinement
         y0, y1, y2 = werte[k - 1], werte[k], werte[k + 1]
         den = y0 - 2 * y1 + y2
         if abs(den) > 1e-12:
@@ -188,7 +188,7 @@ def _treffer(zeiten, ton_z, versatz_s):
     return np.minimum(links, rechts) <= TOLERANZ_S
 
 
-# ---------------------------------------------------------------- Passung
+# ---------------------------------------------------------------- Match
 def einschaetzung(n_bild, n_ton, anteil, zufall, z):
     if n_bild < MIN_BILD_EREIGNISSE or n_ton < 2 or anteil is None:
         return "zu wenig Ereignisse"
@@ -201,8 +201,8 @@ def einschaetzung(n_bild, n_ton, anteil, zufall, z):
 
 
 def passung(bild, ton, dauer, seed=0):
-    """bild: Ergebnis bild_ereignisse, ton: Ergebnis ton_ereignisse (oder None), dauer: Videodauer (s).
-    Gibt das Feld ton["bild_ton"] (dict) oder None bei stummer Spur."""
+    """bild: result of bild_ereignisse, ton: result of ton_ereignisse (or None), dauer: video duration (s).
+    Returns the field ton["bild_ton"] (dict) or None for a silent track."""
     if ton is None:
         return None
     bz, bs = np.asarray(bild["zeiten"], float), np.asarray(bild["staerke"], float)
@@ -224,7 +224,7 @@ def passung(bild, ton, dauer, seed=0):
     res["versatz_ms"] = int(round(versatz_ms))
     res["korrelation"] = round(korr, 3)
     res["ereignisse"] = [{"t": round(float(t), 3), "treffer": bool(h)} for t, h in zip(bz, tr)]
-    # Zufallsvergleich: Bild-Ereignisse zyklisch um mindestens 0,3 s verschieben (siehe NULL_NEU_SCHAETZEN).
+    # random comparison: shift picture events cyclically by at least 0.3 s (see NULL_NEU_SCHAETZEN).
     T = float(dauer)
     if T < 2 * MIN_SHIFT_S + 0.2:
         res["einschaetzung"] = "zu wenig Ereignisse"
@@ -252,8 +252,8 @@ def passung(bild, ton, dauer, seed=0):
 
 
 def bild_ton_fuer_video(video, wav_ton=None):
-    """Komplett fuer eine Videodatei (ohne Bilder/Whisper/CLAP): gibt dict mit hat_ton, dauer, bild_ton,
-    bild_zeiten (alle Bild-Ereignisse), ton_zeiten. Fuer ab/passung_pruefen.py."""
+    """Complete for one video file (without images/Whisper/CLAP): returns dict with hat_ton, dauer, bild_ton,
+    bild_zeiten (all picture events), ton_zeiten. For ab/passung_pruefen.py."""
     import os
     import subprocess
     import tempfile
