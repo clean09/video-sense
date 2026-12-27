@@ -652,7 +652,7 @@ def code_version():
 def cache_optionen(a):
     """The switches that change what is measured (not the question or the video model)."""
     return {"speech": not a.ohne_sprache, "listening": not a.ohne_klang, "music": not a.ohne_musik,
-            "motion": not a.ohne_motion, "hidden": not a.ohne_verborgen}
+            "motion": not a.ohne_motion, "hidden": not a.ohne_verborgen, "text": not a.ohne_text}
 
 
 def lies_cache(ordner, kennung, optionen, version):
@@ -669,15 +669,21 @@ def lies_cache(ordner, kennung, optionen, version):
         from klang import hoer_modell_da
         if hoer_modell_da():
             return None
+    if c.get("text_missing"):
+        import textbild
+        if textbild.load_engine() is not None:
+            return None
     noetig = ["anker.json", "zeitachse.png"] + (["motion.json"] if optionen["motion"] else [])
+    if optionen.get("text") and not c.get("text_missing"):
+        noetig += ["text.json", "text.md"]
     if not all((Path(ordner) / f).is_file() for f in noetig):
         return None
     return c
 
 
-def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False):
+def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False, ohne_texterkennung=False):
     daten = {"schema": CACHE_SCHEMA, "video": kennung, "options": optionen, "code": version,
-             "listening_missing": ohne_hoermodell,
+             "listening_missing": ohne_hoermodell, "text_missing": ohne_texterkennung,
              "hidden": list(VERBORGEN), "hidden_hits": list(VERBORGEN_TREFFER), "hidden_info": list(VERBORGEN_INFO)}
     try:
         (Path(ordner) / CACHE_DATEI).write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -732,6 +738,50 @@ def motion_zeilen(motion, ordner):
                  f"{len(c['speed_changes'])} at " + _zeitliste([x["time_s"] for x in c["speed_changes"]]))
     z += [f"- Note: {n}" for n in motion.get("notes", [])[:2]]
     return z + [""]
+
+
+TEXT_ZEILEN = 12
+
+
+def _wichtige_texte(text, anzahl):
+    """The most prominent text events (large and long on screen), one per wording, most prominent first."""
+    import textbild
+    gewaehlt, gesehen = [], set()
+    for e in sorted((text or {}).get("events") or [], key=textbild.prominence, reverse=True):
+        schluessel = textbild.normalise(e["text"])
+        if schluessel not in gesehen:
+            gesehen.add(schluessel)
+            gewaehlt.append(e)
+        if len(gewaehlt) == anzahl:
+            break
+    return gewaehlt
+
+
+def _schriftzug(text, laenge=80):
+    """Text read from the picture as one quoted line that cannot break the Markdown around it."""
+    t = " ".join(str(text).replace("`", "'").replace("|", "/").split())
+    return '"' + (t if len(t) <= laenge else t[:laenge - 3] + "...") + '"'
+
+
+def text_zeilen(text, ordner):
+    """Section 'On-screen text': the most prominent lines of text.md; text.md has all of them."""
+    if not text:
+        return []
+    z = ["", "## On-screen text", ""]
+    if not text["events"]:
+        return z + ["No on-screen text found (OCR can miss small, decorative or moving type)."]
+    import textbild
+    auswahl = sorted(_wichtige_texte(text, TEXT_ZEILEN), key=lambda e: e["start"])
+    uebersicht = f" Contact sheet of the proof pictures: `{ordner / textbild.OVERVIEW}`." \
+        if (ordner / textbild.OVERVIEW).is_file() else ""
+    z += [f"Read by OCR, so it can be wrong; the pictures are authoritative. {len(auswahl)} of "
+          f"{len(text['events'])} text events (the most prominent), all of them in `{ordner / 'text.md'}`."
+          f"{uebersicht} Layer (overlay = put on top, scene = part of the filmed world) is a guess.", ""]
+    for e in auswahl:
+        beleg = f" - proof `{ordner / e['proof_image']}`, box #{e['id']}" if e.get("proof_image") else ""
+        z.append(f"- {zeit(e['start'])}-{zeit(e['end'])}, {textbild.position(e['box'])}, {e['layer']}: "
+                 f"{_schriftzug(e['text'])}{beleg}")
+    return z
 
 
 RHYTHMUS_EN = {"ruhig": "calm", "mittel": "medium", "schnell": "fast", "sehr schnell": "very fast"}
@@ -815,8 +865,9 @@ def blickpunkte(anker, motion, ordner, anzahl=3):
     return gewaehlt
 
 
-def kurzfassung_zeilen(anker, motion, ordner):
-    """Section 'At a glance' (at most 8 lines): what a reader must know first, from measured values only."""
+def kurzfassung_zeilen(anker, motion, ordner, text=None):
+    """Section 'At a glance' (at most 9 points): what a reader must know first,
+    from measured values only."""
     v, rh, ton = anker["video"], anker.get("schnittrhythmus") or {}, anker.get("ton")
     z = []
     hinweise = sorted(VERBORGEN_INFO, key=lambda x: x["stage"] != "likely")
@@ -886,14 +937,19 @@ def kurzfassung_zeilen(anker, motion, ordner):
         if subs:
             zeile += f"; platform subtitles: {', '.join(subs[:3])}"
         z.append(zeile)
+    if text and text["events"]:
+        import textbild
+        wo = textbild.OVERVIEW if (Path(ordner) / textbild.OVERVIEW).is_file() else "text.md"
+        z.append(f"- On-screen text: {len(text['events'])} events, most prominent "
+                 + ", ".join(_schriftzug(e["text"], 40) for e in _wichtige_texte(text, 3)) + f"; see `{wo}`")
     punkte = blickpunkte(anker, motion, ordner)
     if punkte:
         z.append("- Where to look first: " + "; ".join(
             f"{zeit(t)} {grund}" + (f" `{bild}`" if bild else "") for t, grund, bild in punkte))
-    return ["## At a glance", "", *z[:8], ""]
+    return ["## At a glance", "", *z[:9], ""]
 
 
-def schreibe_bericht(video, ordner, anker, strom, frage, motion=None):
+def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=None):
     v, rh, ton = anker["video"], anker.get("schnittrhythmus", {}), anker.get("ton")
     z = [f"# Video erlebt: {Path(video).name}", "",
          "**So lesen:** *Gemessen* ist verlaesslich. *Wahrgenommen* stammt von einem kleinen lokalen Videomodell "
@@ -932,6 +988,7 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None):
         z.append(f"| {s['nr']} | {zeit(s['start'])}-{zeit(s['ende'])} | {ps.get('bewegung_mittel', '')} | {ps.get('verlauf', '')} "
                  f"| {kam} | {' '.join(ps.get('palette', [])[:4])} |")
     z += motion_zeilen(motion, ordner)
+    z += text_zeilen(bildtext, ordner)
 
     if strom:
         g = strom["ganzes"]
@@ -983,7 +1040,7 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None):
         z += VERBORGEN
     if frage:
         z += ["", f"**Frage des Nutzers:** {frage}"]
-    z[2:2] = kurzfassung_zeilen(anker, motion, ordner)
+    z[2:2] = kurzfassung_zeilen(anker, motion, ordner, bildtext)
     (ordner / "bericht.md").write_text("\n".join(z) + "\n", encoding="utf-8")
     return ordner / "bericht.md"
 
@@ -1002,6 +1059,8 @@ def parse_args(argv=None):
                    help="skip the search for shapes hidden in motion or flicker")
     p.add_argument("--ohne-motion", "--no-motion", dest="ohne_motion", action="store_true",
                    help="skip beat timing and frame cadence (motion.py)")
+    p.add_argument("--ohne-text", "--no-text", dest="ohne_text", action="store_true",
+                   help="skip reading on-screen text (textbild.py, needs requirements-ocr.txt)")
     p.add_argument("--nur-anker", "--measure-only", action="store_true", help="measure without the video model")
     p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
                    help="analyse videos longer than 15 minutes anyway (needs a lot of memory)")
@@ -1020,7 +1079,8 @@ def _gesamtbild(video, ordner, anker):
 
 
 def _messen(a, video, ordner, t0):
-    """Measure everything; returns (anker, motion, failed parts, listening model missing)."""
+    """Measure everything; returns (anker, motion, on-screen text, failed parts, listening model missing,
+    text recognition missing)."""
     from anker import analysiere, VideoZuLang, AUSFAELLE
     print("Messe Schnitte, Bewegung, Farbe und Ton ...")
     try:
@@ -1054,6 +1114,20 @@ def _messen(a, video, ordner, t0):
         except Exception as e:
             print(f"Note: motion timing failed: {e}", file=sys.stderr)
             ausfaelle.append("motion timing")
+    text, ohne_texterkennung = None, False
+    if not a.ohne_text:
+        t1 = time.time()
+        try:
+            import textbild
+            text = textbild.textbild(str(video), str(ordner))
+            if text is None:
+                ohne_texterkennung = True      # optional: keep the result until RapidOCR is installed
+                print("Note: on-screen text not read, it needs RapidOCR (optional): " + textbild.INSTALL)
+            else:
+                print(f"On-screen text: {time.time() - t1:.0f} s")
+        except Exception as e:
+            print(f"Note: reading on-screen text failed: {e}", file=sys.stderr)
+            ausfaelle.append("on-screen text")
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)
@@ -1064,7 +1138,7 @@ def _messen(a, video, ordner, t0):
         VERBORGEN.clear()
         VERBORGEN_TREFFER.clear()
         VERBORGEN_INFO.clear()
-    return anker, motion, ausfaelle, ohne_hoermodell
+    return anker, motion, text, ausfaelle, ohne_hoermodell, ohne_texterkennung
 
 
 def main():
@@ -1096,6 +1170,8 @@ def main():
         print(f"cache: reused {ordner}")
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
         motion = json.loads((ordner / "motion.json").read_text(encoding="utf-8")) if optionen["motion"] else None
+        text = json.loads((ordner / "text.json").read_text(encoding="utf-8")) \
+            if optionen["text"] and not cache.get("text_missing") else None
         VERBORGEN[:] = cache.get("hidden") or []
         VERBORGEN_TREFFER[:] = cache.get("hidden_hits") or []
         VERBORGEN_INFO[:] = cache.get("hidden_info") or []
@@ -1104,11 +1180,11 @@ def main():
     else:
         # A run that stops half way must not leave a fingerprint for files it overwrote.
         (ordner / CACHE_DATEI).unlink(missing_ok=True)
-        anker, motion, ausfaelle, ohne_hoermodell = _messen(a, video, ordner, t0)
+        anker, motion, text, ausfaelle, ohne_hoermodell, ohne_texterkennung = _messen(a, video, ordner, t0)
         if ausfaelle:
             print(f"Note: result not cached, the next run measures again. Failed: {', '.join(ausfaelle)}")
         else:
-            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell)
+            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell, ohne_texterkennung)
 
     strom = None
     if not a.nur_anker:
@@ -1116,7 +1192,7 @@ def main():
         print("Videomodell schaut das Video ...")
         strom = erlebe(str(video), str(ordner), frage=a.frage)
 
-    bericht = schreibe_bericht(video, ordner, anker, strom, a.frage, motion)
+    bericht = schreibe_bericht(video, ordner, anker, strom, a.frage, motion, text)
     print(f"Fertig nach {time.time() - t0:.0f} s")
     print(f"BERICHT: {bericht}")
     print(f"UEBERSICHT: {ordner / 'zeitachse.png'}")

@@ -115,6 +115,33 @@ class KurzfassungTest(unittest.TestCase):
         self.assertFalse(any(x.startswith("- Speech") for x in z))
 
 
+class OnScreenTextTest(unittest.TestCase):
+    def event(self, nr, start, text, hoehe):
+        return {"id": nr, "start": start, "end": start + 2.0, "text": text, "box": [0.1, 0.1, 0.9, 0.1 + hoehe],
+                "layer": "overlay", "confidence": 0.9, "proof_image": f"text_belege/t{start:08.3f}.jpg"}
+
+    def test_section_and_glance_line_list_the_most_prominent_text(self):
+        events = [self.event(n, float(n), f"small {n}", 0.02) for n in range(1, 20)]
+        events += [self.event(20, 20.0, "BIG | `TITLE`", 0.3), self.event(21, 21.0, "BIG | `TITLE`", 0.3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            text = erleben.schreibe_bericht("t.mp4", Path(tmp), anker_mit_musik(), None, None, None,
+                                            {"events": events}).read_text(encoding="utf-8")
+        zeile = [x for x in glance(text) if x.startswith("- On-screen text: ")]
+        self.assertEqual(len(zeile), 1)
+        self.assertIn("21 events, most prominent \"BIG / 'TITLE'\"", zeile[0])
+        self.assertIn("`text.md`", zeile[0])
+        teil = text.split("## On-screen text", 1)[1].split("\n## ", 1)[0]
+        punkte = [x for x in teil.splitlines() if x.startswith("- ")]
+        self.assertEqual(len(punkte), erleben.TEXT_ZEILEN)
+        self.assertEqual(teil.count("BIG / 'TITLE'"), 1)
+        self.assertIn("0:20.0-0:22.0, top center, overlay", teil)
+        self.assertIn("box #20", teil)
+
+    def test_no_text_no_section_and_empty_result_says_so(self):
+        self.assertEqual(erleben.text_zeilen(None, Path(".")), [])
+        self.assertIn("No on-screen text found", "\n".join(erleben.text_zeilen({"events": []}, Path("."))))
+
+
 class StufeTest(unittest.TestCase):
     def v(self, **k):
         d = {"versteckt": False, "zuverlaessigkeit": 0.95, "flaeche": 0.1, "sicht_z": 0.1, "sicht_kante": 1.0,

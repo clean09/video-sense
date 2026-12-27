@@ -89,6 +89,7 @@ import bewegungsbild  # noqa: E402
 import klang  # noqa: E402
 import motion  # noqa: E402
 import musik  # noqa: E402
+import textbild  # noqa: E402
 
 
 def kaputt(*a, **k):
@@ -126,6 +127,7 @@ with tempfile.TemporaryDirectory() as t:
         # A real error inside musik.messe: analysiere() swallows it and only reports it in its note.
         "music analysis ": (musik, "_stumm", kaputt),
         "motion timing": (motion, "analyse", kaputt),
+        "on-screen text": (textbild, "textbild", kaputt),
         "listening model": (klang, "gehoert", lambda y, sr: (None, None)),
     }
     for name, ersatz in ausfaelle.items():
@@ -141,6 +143,20 @@ with tempfile.TemporaryDirectory() as t:
 
     assert "cache: reused" not in im_prozess(video, aus, [])
     assert "cache: reused" in im_prozess(video, aus, [])
+
+    # Without RapidOCR: a note, no error, cached; measured again once it is installed. --no-text: not read.
+    ohne_ocr = [(textbild, "load_engine", lambda: None)]
+    text = im_prozess(video, aus, ohne_ocr, "--fresh")
+    assert "needs RapidOCR" in text and "not cached" not in text, text
+    assert "## On-screen text" not in (aus / "bericht.md").read_text(encoding="utf-8")
+    assert "cache: reused" in im_prozess(video, aus, ohne_ocr)
+    if textbild.load_engine() is not None:
+        assert "cache: reused" not in im_prozess(video, aus, [])
+        assert "## On-screen text" in (aus / "bericht.md").read_text(encoding="utf-8")
+        assert "cache: reused" in im_prozess(video, aus, [])
+        assert "## On-screen text" in (aus / "bericht.md").read_text(encoding="utf-8")
+    assert "cache: reused" not in im_prozess(video, aus, [], "--no-text")
+    assert "## On-screen text" not in (aus / "bericht.md").read_text(encoding="utf-8")
 
     # No listening model set up: cached all the same, but measured again once the model can be reached.
     fehlt = [(klang, "gehoert", lambda y, sr: (None, None)), (klang, "hoer_modell_da", lambda: False)]
