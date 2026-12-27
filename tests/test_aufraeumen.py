@@ -75,6 +75,31 @@ with tempfile.TemporaryDirectory() as t:
     loesche(p)
     assert rest(p) == ["notiz.txt"], "kein Ausgabeordner"
 
+# Ungueltige Aufrufe duerfen auch alte Ausgaben nicht anfassen.
+with tempfile.TemporaryDirectory() as t:
+    aufraeumen.WURZEL = Path(t)
+    alt = ordner(t, "alt", ERZEUGT)
+    altern(alt)
+    for argumente in (("--aelter-als", "-1"), ("--aelter-als",), ("--aelter-als", "abc"),
+                      ("--aelter-als", "nan"), ("--aelter-als", "inf"), ("--nur-bilder",),
+                      (str(alt), "--aelter-als", "7")):
+        fehler = io.StringIO()
+        with contextlib.redirect_stderr(fehler):
+            try:
+                aufruf(*argumente)
+            except SystemExit as e:
+                assert e.code == 2, argumente
+            else:
+                raise AssertionError(argumente)
+        assert fehler.getvalue().strip() and "Traceback" not in fehler.getvalue()
+        assert rest(alt) == sorted(ERZEUGT), argumente
+
+    aufruf("--aelter-als", "7.5", "--nur-bilder")
+    assert rest(alt) == ["anker.json", "bericht.md"]
+    neu = ordner(t, "neu", ERZEUGT)
+    aufruf(str(alt), str(neu))
+    assert not alt.exists() and not neu.exists()
+
 # --aelter-als und die Liste richten sich nach der juengsten Datei, nicht nach dem Ordner selbst.
 with tempfile.TemporaryDirectory() as t:
     aufraeumen.WURZEL = Path(t) / "ausgabe"

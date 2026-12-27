@@ -13,6 +13,8 @@ Geloescht wird nur in Ordnern, die wie ein Ausgabeordner aussehen (enthalten ank
 was Video Sense selbst schreibt. Mit --ausgabe kann der Ordner auch eigene Dateien enthalten; die bleiben liegen.
 Ausgabe-Wurzel: $VIDEO_SENSE_OUT, sonst <repo>/ausgabe.
 """
+import argparse
+import math
 import os
 import shutil
 import sys
@@ -112,14 +114,21 @@ def main():
             print(f"{mb(g):>10}  {int((jetzt - geaendert(p)) / 86400):>4} Tage  {p}")
         print(f"{mb(gesamt):>10}  gesamt in {len(liste)} Ordnern")
         return
-    nur_bilder = "--nur-bilder" in a
-    a = [x for x in a if x != "--nur-bilder"]
-    if a[0] == "--aelter-als":
-        grenze = time.time() - float(a[1]) * 86400
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--nur-bilder", action="store_true")
+    parser.add_argument("--aelter-als", type=float, metavar="TAGE")
+    parser.add_argument("ordner", nargs="*")
+    args = parser.parse_intermixed_args(a)
+    if args.aelter_als is not None:
+        if args.ordner or not math.isfinite(args.aelter_als) or args.aelter_als < 0:
+            parser.error("--aelter-als braucht eine nichtnegative Zahl von Tagen und keine Ordner")
+        grenze = time.time() - args.aelter_als * 86400
         ziele = [p for p in ausgaben() if geaendert(p) < grenze]
+    elif args.ordner:
+        ziele = args.ordner
     else:
-        ziele = a
-    frei = sum(loesche(p, nur_bilder) for p in ziele)
+        parser.error("Ordner oder --aelter-als TAGE angeben")
+    frei = sum(loesche(p, args.nur_bilder) for p in ziele)
     print(f"Zusammen frei: {mb(frei)}")
 
 
