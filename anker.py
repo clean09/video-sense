@@ -34,6 +34,8 @@ RASTER_PX = 4            # spacing of the point grid on the small frames
 MIN_PUNKTE = 12          # fewer textured points: nothing to fit
 MIN_INLIER = 0.5         # share of textured points that must follow one common motion
 MIN_ZELLEN = 6           # of 4x4 image cells that must hold inliers before a camera motion is believed
+HALT_DIFF = 0.4          # mean grey difference below which two frames show the same held picture
+MAX_HALT_S = 0.15        # longest hold that is skipped (on 3s at 24 fps is 0.125 s)
 # Why a camera section has no confidence value (0 = a transform was fitted)
 OHNE_FIT = {1: "no texture", 2: "solid background", 3: "not measured"}
 MAX_DAUER_S = 15 * 60    # laengere Videos: Abbruch vor dem Einlesen (Speicher); --erlaube-lang uebergeht das
@@ -239,6 +241,29 @@ def schaetze_kamera(a, b, punkte, dis):
             float(inl.mean()), len(zellen))
 
 
+def ohne_halt(g, fi, fj, ss, se, max_halt):
+    """Animation on 2s/3s repeats pictures; a pair of repeats looks like a still camera.
+
+    Returns the frame pair moved to the starts of the held pictures (inside scene ss..se), or the
+    given pair if nothing is held there or the picture does not change within max_halt frames.
+    """
+    def gleich(i, j):
+        return cv2.absdiff(g(i), g(j)).mean() < HALT_DIFF
+
+    if not (gleich(fi, fj) or (fi > ss and gleich(fi - 1, fi))):
+        return fi, fj
+    a, b = fi, fj
+    while a > max(ss, fi - max_halt) and gleich(a - 1, fi):
+        a -= 1
+    if gleich(fi, fj):
+        while b < min(se - 1, fj + max_halt) and gleich(fi, b):
+            b += 1
+    else:
+        while b - 1 > fi and gleich(b - 1, b):
+            b -= 1
+    return (fi, fj) if gleich(a, b) else (a, b)
+
+
 def berechne_bewegung(klein, fps, szenen_fr):
     """Optischer Fluss 10x pro Sekunde. Gibt Dict mit Reihen pro Abtastwert zurueck.
 
@@ -248,7 +273,7 @@ def berechne_bewegung(klein, fps, szenen_fr):
     dauer = n / fps
     nb = max(1, int(math.ceil(dauer * HZ - 1e-6)))
     s = max(1, int(round(fps / 20.0)))
-    dt = s / fps
+    max_halt = max(1, int(round(MAX_HALT_S * fps)))
     lang = float(max(klein.shape[1], klein.shape[2]))
     energie = np.zeros(nb)
     tx = np.zeros(nb)
@@ -287,6 +312,8 @@ def berechne_bewegung(klein, fps, szenen_fr):
             fi = fj - s
         if fi < ss:
             continue
+        fi, fj = ohne_halt(g, fi, fj, ss, se, max_halt)
+        dt = (fj - fi) / fps
         fl = cv2.calcOpticalFlowFarneback(g(fi), g(fj), None, 0.5, 3, 15, 3, 5, 1.2, 0)
         u = fl[..., 0]
         v = fl[..., 1]

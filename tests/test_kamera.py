@@ -31,12 +31,12 @@ def bild(t, dx=0.0, dy=0.0, skala=1.0, grad=0.0):
     return cv2.warpAffine(t, m, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
 
 
-def messe(frames):
+def messe(frames, fps=FPS):
     klein = np.stack(frames)
-    bew = anker.berechne_bewegung(klein, FPS, [(0, len(klein))])
+    bew = anker.berechne_bewegung(klein, fps, [(0, len(klein))])
     anker.fuelle_ungueltige(bew)
     art, tsp = anker.bestimme_kamera(bew)
-    zeit = len(klein) / FPS
+    zeit = len(klein) / fps
     return art, bew, anker.kamera_abschnitte(bew, art, tsp, [(0.0, zeit)])
 
 
@@ -123,6 +123,13 @@ def main():
     art, bew, ab = messe([cv2.cvtColor(rng.integers(0, 256, (H, W), dtype=np.uint8), cv2.COLOR_GRAY2BGR)
                           for _ in range(N)])
     pruefe("pure noise: uncertain", nur(art, "uncertain"), str(set(art)))
+
+    # animation on 2s: every picture of the pan is shown twice, sampled at 20 frames per second
+    frames = [bild(t, dx=-1.8 * (i // 2)) for i in range(N)]
+    art, bew, ab = messe(frames, fps=20)
+    pruefe("pan on 2s: schwenk, not stand", nur(art, "schwenk"), str(set(art)))
+    soll = 1.8 * 10 / W
+    pruefe("pan on 2s: speed within 10 %", abs(ab[0]["schwenk_x"] - soll) < 0.1 * soll, str(ab[0]["schwenk_x"]))
 
     art, bew, ab = messe([bild(t)] * N)
     pruefe("still image: stand", set(art) == {"stand"}, str(set(art)))
