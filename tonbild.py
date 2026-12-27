@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """tonbild.py - Match between picture and sound.
 
-Measures whether things in the picture (cuts, flashes, edits, word overlays) happen at the same
+Measures whether things in the picture (onsets, flashes, cuts, word overlays) happen at the same
 times as things in the sound (onsets: beats, syllables, clicks).
 
 Flow:
