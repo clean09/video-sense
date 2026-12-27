@@ -408,7 +408,56 @@ VERBORGEN_TREFFER = []
 VERBORGEN = []
 
 
-def schreibe_bericht(video, ordner, anker, strom, frage):
+def _zeitliste(zeiten, max_zahl=5):
+    """'1.20 s, 3.45 s (+2 more)' for a list of times in seconds."""
+    teile = [f"{t:.2f} s" for t in zeiten[:max_zahl]]
+    rest = len(zeiten) - max_zahl
+    return ", ".join(teile) + (f" (+{rest} more)" if rest > 0 else "")
+
+
+def motion_zeilen(motion, ordner):
+    """The key lines of motion.json for the report (about ten); motion.md has everything."""
+    if not motion:
+        return []
+    z = ["", "## Motion timing", "",
+         f"Measured by motion.py on every frame. Full tables (each cut, peak and stop with its offset): "
+         f"`{ordner / 'motion.md'}`", ""]
+    t, c, v = motion.get("timing"), motion["cadence"], motion["video"]
+    if t:
+        z.append(f"- Beat: {t['beats']} beats from {t['beat_source']}, about {t['tempo_bpm']} BPM, "
+                 f"\"on the grid\" = within {t['tolerance_ms']} ms. The beat tracker can be wrong (half/double tempo).")
+        for key, label in (("cuts", "Cuts"), ("motion_peaks", "Motion peaks"), ("motion_stops", "Motion stops")):
+            m = t["summary"].get(key) or {}
+            if not m.get("count"):
+                continue
+            z.append(f"- {label}: {m['count']}, {round(100 * m['on_quarter_share'])} % on the beat "
+                     f"(chance {round(100 * m['chance_quarter_share'])} %, p={m['p_quarter']:.3f}), "
+                     f"{round(100 * m['on_eighth_grid_share'])} % on the 1/8 grid "
+                     f"(chance {round(100 * m['chance_eighth_share'])} %), median offset {m['median_offset_ms']:+d} ms, "
+                     f"{m['tendency']}")
+    else:
+        z.append("- Beat timing: not measured (no audio or no usable beat).")
+    zeile = (f"- Held frames (no visible change): {c['held_frames']} of {v['frames']} "
+             f"({round(100 * c['held_share'])} %)")
+    if c.get("stepped"):
+        zeile += "; new picture only every k-th frame: " + ", ".join(
+            f"on {x['on']}s {x['start_s']:.2f}-{x['end_s']:.2f} s" for x in c["stepped"][:3])
+        if len(c["stepped"]) > 3:
+            zeile += f" (+{len(c['stepped']) - 3} more)"
+    z.append(zeile)
+    if c.get("stills"):
+        z.append(f"- Still stretches (from 0.5 s, freeze or static picture): {len(c['stills'])} at "
+                 + _zeitliste([x["start_s"] for x in c["stills"]]))
+    if c.get("flashes"):
+        z.append(f"- Flash frames (1-2 frames): {len(c['flashes'])} at " + _zeitliste([x["time_s"] for x in c["flashes"]]))
+    if c.get("speed_changes"):
+        z.append(f"- Jumps in motion energy within a shot (speed ramp or something entering, check the frames): "
+                 f"{len(c['speed_changes'])} at " + _zeitliste([x["time_s"] for x in c["speed_changes"]]))
+    z += [f"- Note: {n}" for n in motion.get("notes", [])[:2]]
+    return z + [""]
+
+
+def schreibe_bericht(video, ordner, anker, strom, frage, motion=None):
     v, rh, ton = anker["video"], anker.get("schnittrhythmus", {}), anker.get("ton")
     z = [f"# Video erlebt: {Path(video).name}", "",
          "**So lesen:** *Gemessen* ist verlaesslich. *Wahrgenommen* stammt von einem kleinen lokalen Videomodell "
@@ -445,6 +494,7 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
         kam = kam if isinstance(kam, str) else (kam or {}).get("art", "")
         z.append(f"| {s['nr']} | {zeit(s['start'])}-{zeit(s['ende'])} | {ps.get('bewegung_mittel', '')} | {ps.get('verlauf', '')} "
                  f"| {kam} | {' '.join(ps.get('palette', [])[:4])} |")
+    z += motion_zeilen(motion, ordner)
 
     if strom:
         g = strom["ganzes"]
@@ -511,6 +561,8 @@ def parse_args(argv=None):
                    help="skip music analysis and comparison with the video (saves about 5-20 seconds)")
     p.add_argument("--ohne-verborgen", "--no-hidden", action="store_true",
                    help="skip the search for shapes hidden in motion or flicker")
+    p.add_argument("--ohne-motion", "--no-motion", dest="ohne_motion", action="store_true",
+                   help="skip beat timing and frame cadence (motion.py)")
     p.add_argument("--nur-anker", "--measure-only", action="store_true", help="measure without the video model")
     p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
                    help="analyse videos longer than 15 minutes anyway (needs a lot of memory)")
@@ -558,6 +610,15 @@ def main():
         gesamtbild(str(video), str(ordner), anker.get("schnitte", []), dauer=anker["video"]["dauer"])
     except Exception as e:
         print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
+    motion = None
+    if not a.ohne_motion:
+        t1 = time.time()
+        try:
+            from motion import analyse
+            motion = analyse(str(video), str(ordner))
+            print(f"Motion timing: {time.time() - t1:.0f} s")
+        except Exception as e:
+            print(f"Note: motion timing failed: {e}", file=sys.stderr)
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)
@@ -571,7 +632,7 @@ def main():
         print("Videomodell schaut das Video ...")
         strom = erlebe(str(video), str(ordner), frage=a.frage)
 
-    bericht = schreibe_bericht(video, ordner, anker, strom, a.frage)
+    bericht = schreibe_bericht(video, ordner, anker, strom, a.frage, motion)
     print(f"Fertig nach {time.time() - t0:.0f} s")
     print(f"BERICHT: {bericht}")
     print(f"UEBERSICHT: {ordner / 'zeitachse.png'}")
