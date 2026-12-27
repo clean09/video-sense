@@ -4,7 +4,8 @@ Start:  python ui/server.py [--port 8765] [--no-browser]
 
 Paste a link (TikTok, Instagram, YouTube) or drop a video file, run the measurements, look at the result.
 Only the Python standard library. The server binds to 127.0.0.1, accepts only local Host headers,
-checks Origin on POST and serves files only from the output folder ($VIDEO_SENSE_OUT or <repo>/ausgabe).
+checks Origin on POST, refuses requests from other sites and serves files only from the output folder
+($VIDEO_SENSE_OUT or <repo>/ausgabe). Every POST closes its connection.
 """
 import argparse
 import hashlib
@@ -66,7 +67,13 @@ def valid_url(text):
 
 
 def inside(root, candidate):
-    """Resolved candidate if it lies inside root, else None (blocks ../, absolute paths and links leading out)."""
+    """Resolved candidate if it lies inside root, else None (blocks ../, absolute paths and links leading out).
+
+    Only relative paths with forward slashes get as far as resolve(): on Windows, resolving a path like
+    \\\\host\\share already opens a network connection to that host.
+    """
+    if candidate.startswith("/") or "\\" in candidate or ":" in candidate:
+        return None
     try:
         path = (root / candidate).resolve()
     except (OSError, ValueError):
@@ -350,6 +357,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -369,6 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             n = -1
         if not 0 <= n <= limit:
             return None
+        self._unread -= n
         try:
             data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
@@ -389,8 +399,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._host_ok():
             return self._error(421, "Wrong host")
+        if self.headers.get("Content-Length", "0") != "0" or self.headers.get("Transfer-Encoding"):
+            self.close_connection = True  # the body is never read; do not parse it as the next request
         parts = urlsplit(self.path)
         path = unquote(parts.path)
+        # <img>, <script> or links on other sites must not reach the data.
+        if (path.startswith(("/api/", "/files/"))
+                and self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")):
+            return self._error(403, "Wrong origin")
         query = parse_qs(parts.query)
         root = self.server.root
         if path in ("/", "/index.html"):
@@ -438,6 +454,31 @@ class Handler(BaseHTTPRequestHandler):
         return self._error(404, "Not found")
 
     def do_POST(self):
+        # Never reuse the connection: a body that was not read must not be parsed as the next request.
+        self.close_connection = True
+        try:
+            self._unread = max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            self._unread = 0
+        try:
+            self._post()
+        finally:
+            self._discard_body()
+
+    def _discard_body(self):
+        """Read and drop what is left, so that closing does not reset the connection before the answer arrives."""
+        left = min(self._unread, MAX_UPLOAD)
+        try:
+            self.connection.settimeout(2)
+            while left > 0:
+                chunk = self.rfile.read1(min(left, 1 << 16))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            pass
+
+    def _post(self):
         if not self._host_ok():
             return self._error(421, "Wrong host")
         if not self._origin_ok():
@@ -445,6 +486,10 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         if parts.path == "/api/upload":
             return self._upload(parse_qs(parts.query))
+        if parts.path in ("/api/run", "/api/cancel", "/api/delete"):
+            # A page on another site cannot send this type without a preflight, which is never answered.
+            if self.headers.get_content_type() != "application/json":
+                return self._error(415, "Content-Type must be application/json")
         if parts.path == "/api/run":
             return self._start()
         if parts.path == "/api/cancel":
@@ -493,6 +538,7 @@ class Handler(BaseHTTPRequestHandler):
             target = inbox / f"{stem}-{k}{ext}"
             k += 1
         left = n
+        self._unread = 0  # read here; an interrupted upload has nothing left worth draining
         try:
             with open(target, "wb") as f:
                 while left > 0:
@@ -564,6 +610,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already in use.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, port=8765, root=None, verbose=False):
         super().__init__(("127.0.0.1", port), Handler)
