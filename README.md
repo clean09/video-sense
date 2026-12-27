@@ -1,8 +1,22 @@
 # video-sense
 
-Tools that let a language model (here: Claude) understand a video **as a whole** instead of frame by frame: flow, motion, pacing, cut rhythm, sound and mood. The program measures the facts and prepares images; the interpretation is left to the model.
+**video-sense measures a video's rhythm, cuts, motion and music, so that an AI agent, or a human, can understand the video as a whole instead of frame by frame.**
 
-Code comments and the program's output are in German.
+![The 12-second demo clip at a glance: one frame every half second, and below it the time slice with hard cuts and a pulsing circle](docs/example-overview.png)
+
+*A generated 12-second clip at a glance. Top: one frame every 0.5 s, a red edge marks the first frame after a cut. Bottom: the middle column of every frame side by side. The frame grid makes the circle look still; the time slice shows it pulsing twice a second, on the beat.*
+
+Three lines from the report on that clip (the report is still in German):
+
+```text
+- Schnitte: 3, Rhythmus **mittel** (Szene im Mittel 3.0 s, kuerzeste 3.0 s, laengste 3.0 s)
+- Musik: etwa 117.5 BPM, 100 % der Schnitte sitzen auf dem Beat. Wird zum Ende hin lauter.
+- Bewegung und Lautstaerke: **kein klarer Zusammenhang** (Korrelation -0.65, z = -2.11 gegen verschobene Kurve)
+```
+
+In English: 3 cuts, medium pace; about 118 BPM, every cut on the beat, getting louder towards the end; no clear link between motion and loudness.
+
+The program measures the facts and prepares images; the interpretation is left to the model (here: Claude). Code and output are being translated from German to English file by file.
 
 ## What you get
 
@@ -15,6 +29,26 @@ Text hidden in noise: every single frame is only noise, the word exists only in 
 ![A single noise frame next to the flicker map showing the hidden word](docs/example-hidden-shape.png)
 
 All example images are made from videos that `scripts/make_examples.py` generates itself; rebuild them with `.venv/bin/python scripts/make_examples.py` (Windows: `.venv\Scripts\python scripts\make_examples.py`).
+
+## How it compares
+
+There are good tools for letting an agent watch a video, and for many jobs one of them is the better choice. State of 27 Dec 2026, based on each project's README; stars as shown on GitHub.
+
+| Project | Stars | What it does well | Pick it when |
+|---|---|---|---|
+| [bradautomates/claude-video](https://github.com/bradautomates/claude-video) | 24.5k | Frames at scene changes plus transcript, native captions first, frame budget levels, optional Gemini engine that takes picture and sound | you want to know what is shown and said, with little setup |
+| [jordanrendric/claude-video-vision](https://github.com/jordanrendric/claude-video-vision) | 1.7k | MCP server: measures first with ffmpeg filters (cuts, silence, motion level, loudness), then fetches frames where needed; cloud or local audio backends | you want the agent to zoom in step by step |
+| [oxbshw/watch-skill](https://github.com/oxbshw/watch-skill) | 714 | Indexes a source once for follow-up questions, OCR, MCP, CLI and REST | you will ask many questions about the same recordings |
+| [guimatheus92/mcp-video-analyzer](https://github.com/guimatheus92/mcp-video-analyzer) | 159 | MCP and CLI, platform captions or Whisper, OCR, batch processing, caching | you process many videos or need on-screen text |
+| **video-sense** | | Motion curve, tempo and cuts on the beat, music sections and drops, cuts and picture-sound hits compared with chance, hidden shapes in noise, whole-video overview and time slice | you care how a video moves and sounds: edits, reels, motion design |
+
+Where video-sense is weaker today:
+
+- **Long videos:** it is built for short ones and stops above 15 minutes unless you pass `--allow-long`.
+- **No result cache:** every run measures again.
+- **No platform captions:** speech is transcribed locally with faster-whisper, even if the platform already has subtitles.
+- **No OCR:** text on screen is only read by the agent from the images.
+- **No MCP server**, and the report is still in German.
 
 ## Install as a skill
 

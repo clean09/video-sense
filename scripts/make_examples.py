@@ -4,10 +4,12 @@ Usage:  python scripts/run.py ... is not needed; run with the project venv:
         .venv/bin/python scripts/make_examples.py      (Windows: .venv\\Scripts\\python scripts\\make_examples.py)
 
 Writes:
+  docs/example-overview.png       overview grid and time slice of the same clip (top of the README)
   docs/example-timeline.png       timeline of a generated 12 s clip with cuts, motion and a beat
   docs/example-strip.png          frame strip of one scene of that clip
   docs/example-hidden-shape.png   single noise frame next to the flicker map that reveals the hidden word
 """
+import json
 import os
 import shutil
 import subprocess
@@ -21,6 +23,7 @@ import soundfile as sf
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from bewegungsbild import wechselbild  # noqa: E402
+from gesamtbild import gesamtbild  # noqa: E402
 
 DOCS = os.path.join(ROOT, "docs")
 W, H, FPS = 960, 540, 30
@@ -84,6 +87,20 @@ def noise_clip(path, wort="HIDDEN"):
     vw.release()
 
 
+def overview(video, anker_json, ziel):
+    """Overview grid (one frame every 0.5 s) with the time slice below it, without the grid's header line."""
+    with open(anker_json, encoding="utf-8") as fh:
+        schnitte = [s["zeit"] if isinstance(s, dict) else s for s in json.load(fh)["schnitte"]]
+    with tempfile.TemporaryDirectory() as tmp:
+        g = gesamtbild(video, tmp, schnitte, kacheln=24, spalten=6, scheibe_hoehe=180)
+        raster = cv2.imread(g["gesamtbild"])[36:]
+        scheibe = cv2.imread(g["zeitscheibe"])
+    scheibe = cv2.resize(scheibe, (raster.shape[1], round(scheibe.shape[0] * raster.shape[1] / scheibe.shape[1])),
+                         interpolation=cv2.INTER_AREA)
+    trenner = np.full((10, raster.shape[1], 3), 20, np.uint8)
+    cv2.imwrite(ziel, np.vstack([raster, trenner, scheibe]), [cv2.IMWRITE_PNG_COMPRESSION, 9])
+
+
 def main():
     os.makedirs(DOCS, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="video-sense-")
@@ -93,6 +110,7 @@ def main():
         aus = os.path.join(tmp, "demo_out")
         subprocess.run([sys.executable, os.path.join(ROOT, "erleben.py"), demo, "--nur-anker", "--ohne-sprache",
                         "--ohne-klang", "--ohne-verborgen", "--ausgabe", aus], check=True)
+        overview(demo, os.path.join(aus, "anker.json"), os.path.join(DOCS, "example-overview.png"))
         shutil.copy(os.path.join(aus, "zeitachse.png"), os.path.join(DOCS, "example-timeline.png"))
         streifen = sorted(os.listdir(os.path.join(aus, "streifen")))
         shutil.copy(os.path.join(aus, "streifen", streifen[min(2, len(streifen) - 1)]),
