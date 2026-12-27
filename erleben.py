@@ -553,6 +553,7 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
     VERBORGEN.clear()
     VERBORGEN_TREFFER.clear()
     VERBORGEN_INFO.clear()
+    VERBORGEN_FEHLER.clear()
     try:
         from bewegungsbild import versteckt
         ziel = Path(ordner) / "bewegungsbilder"
@@ -582,6 +583,7 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
                     rahmen = ausschnitt_bild(video, v, von, bis, ausschnitt, bild)
                 except Exception as e:
                     print(f"Note: close-up of the hidden shape failed: {e}", file=sys.stderr)
+                    VERBORGEN_FEHLER.append(f"close-up {von:.1f}-{bis:.1f} s")
                     rahmen, bild = None, None
                 VERBORGEN_TREFFER.append(nr)
                 VERBORGEN_INFO.append({"stage": stufe, "scene": nr, "from_s": round(von, 1), "to_s": round(bis, 1),
@@ -596,6 +598,7 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
                     f"`wechselrate.png`, `wechseltakt.png`, `wechselzwei.png`")
             except Exception as e:
                 print(f"Note: check {von:.1f}-{bis:.1f} s failed: {e}", file=sys.stderr)
+                VERBORGEN_FEHLER.append(f"{von:.1f}-{bis:.1f} s")
         if weitere and VERBORGEN_TREFFER:
             VERBORGEN.append("- More sections that fired in the pre-check (not fully computed), seconds: " + ", ".join(weitere))
         if not geprueft:
@@ -604,12 +607,16 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
             VERBORGEN[:] = [f"- No hidden shape found; checked {geprueft} sections (scenes or parts of long scenes)."]
     except Exception as e:
         print(f"Note: search for hidden shapes failed: {e}", file=sys.stderr)
+        VERBORGEN_FEHLER.append("whole search")
+    if VERBORGEN_FEHLER:
+        VERBORGEN.append("- The search for hidden shapes is incomplete, it failed for: " + ", ".join(VERBORGEN_FEHLER))
     return VERBORGEN
 
 
 VERBORGEN_TREFFER = []
 VERBORGEN = []
 VERBORGEN_INFO = []
+VERBORGEN_FEHLER = []
 
 
 CACHE_DATEI = "cache.json"
@@ -658,14 +665,19 @@ def lies_cache(ordner, kennung, optionen, version):
     if not isinstance(c, dict) or (c.get("schema"), c.get("video"), c.get("options"), c.get("code")) != \
             (CACHE_SCHEMA, kennung, optionen, version):
         return None
+    if c.get("listening_missing"):
+        from klang import hoer_modell_da
+        if hoer_modell_da():
+            return None
     noetig = ["anker.json", "zeitachse.png"] + (["motion.json"] if optionen["motion"] else [])
     if not all((Path(ordner) / f).is_file() for f in noetig):
         return None
     return c
 
 
-def schreibe_cache(ordner, kennung, optionen, version):
+def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False):
     daten = {"schema": CACHE_SCHEMA, "video": kennung, "options": optionen, "code": version,
+             "listening_missing": ohne_hoermodell,
              "hidden": list(VERBORGEN), "hidden_hits": list(VERBORGEN_TREFFER), "hidden_info": list(VERBORGEN_INFO)}
     try:
         (Path(ordner) / CACHE_DATEI).write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1007,8 +1019,8 @@ def _gesamtbild(video, ordner, anker):
 
 
 def _messen(a, video, ordner, t0):
-    """Measure everything; returns (anker, motion, complete)."""
-    from anker import analysiere, VideoZuLang
+    """Measure everything; returns (anker, motion, failed parts, listening model missing)."""
+    from anker import analysiere, VideoZuLang, AUSFAELLE
     print("Messe Schnitte, Bewegung, Farbe und Ton ...")
     try:
         anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,
@@ -1021,7 +1033,17 @@ def _messen(a, video, ordner, t0):
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
     print(f"Anker fertig nach {time.time() - t0:.0f} s")
     _gesamtbild(video, ordner, anker)
-    motion, vollstaendig = None, True
+    motion, ausfaelle, ohne_hoermodell = None, list(AUSFAELLE), False
+    ton = anker.get("ton") or {}
+    if ton.get("sprache_fehler"):
+        ausfaelle.append("speech recognition")
+    klang_feld = ton.get("klang")
+    if not a.ohne_klang and klang_feld and not klang_feld.get("gehoert"):
+        from klang import hoer_modell_da
+        if hoer_modell_da():
+            ausfaelle.append("listening model")
+        else:
+            ohne_hoermodell = True      # not set up: keep the result until the model can be reached
     if not a.ohne_motion:
         t1 = time.time()
         try:
@@ -1030,16 +1052,18 @@ def _messen(a, video, ordner, t0):
             print(f"Motion timing: {time.time() - t1:.0f} s")
         except Exception as e:
             print(f"Note: motion timing failed: {e}", file=sys.stderr)
-            vollstaendig = False
+            ausfaelle.append("motion timing")
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)
         print(f"Suche nach versteckten Formen: {time.time() - t1:.0f} s")
+        if VERBORGEN_FEHLER:
+            ausfaelle.append("hidden shape search")
     else:
         VERBORGEN.clear()
         VERBORGEN_TREFFER.clear()
         VERBORGEN_INFO.clear()
-    return anker, motion, vollstaendig
+    return anker, motion, ausfaelle, ohne_hoermodell
 
 
 def main():
@@ -1079,9 +1103,11 @@ def main():
     else:
         # A run that stops half way must not leave a fingerprint for files it overwrote.
         (ordner / CACHE_DATEI).unlink(missing_ok=True)
-        anker, motion, vollstaendig = _messen(a, video, ordner, t0)
-        if vollstaendig:
-            schreibe_cache(ordner, kennung, optionen, version)
+        anker, motion, ausfaelle, ohne_hoermodell = _messen(a, video, ordner, t0)
+        if ausfaelle:
+            print(f"Note: result not cached, the next run measures again. Failed: {', '.join(ausfaelle)}")
+        else:
+            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell)
 
     strom = None
     if not a.nur_anker:

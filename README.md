@@ -118,7 +118,7 @@ Use `--measure-only` (`--nur-anker`) to skip the video model, or `--question` (`
 
 Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--fresh` / `--neu` (measure again instead of reusing the cache).
 
-A second run on the same video (same file content or same link) with the same measuring options reuses the measurement in the output folder (`cache.json`) and only writes the report again; it prints `cache: reused <folder>`. Changed code in a measuring module also measures again.
+A second run on the same video (same file content or same link) with the same measuring options reuses the measurement in the output folder (`cache.json`) and only writes the report again; it prints `cache: reused <folder>`. Changed code in a measuring module also measures again. A run in which a part failed (speech, music, listening model, motion timing, hidden-shape search) is not cached, so the next run tries it again.
 
 Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschnitt x,y,w,h] [--von s] [--bis s] [--verlauf]`
 

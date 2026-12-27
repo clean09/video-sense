@@ -235,6 +235,18 @@ def gehoert(y, sr):
         return None, None
 
 
+def hoer_modell_da():
+    """True if Ollama is running and lists the listening model. Never raises."""
+    try:
+        import json
+        import urllib.request
+        with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=2) as antwort:
+            namen = [m.get("name", "") for m in json.loads(antwort.read()).get("models", [])]
+        return HOER_MODELL in namen or HOER_MODELL + ":latest" in namen
+    except Exception:
+        return False
+
+
 def beschreibe(y, sr, ton_ereignisse_zahl=None, dauer=None, mit_modell=True):
     """Returns the field ton["klang"]. "gehoert" is the description by the listening model (or None)."""
     from tonbild import ist_stumm

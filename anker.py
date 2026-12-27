@@ -551,6 +551,10 @@ def farben_szene(klein, a, b):
 # ----------------------------------------------------------------------------
 # Ton
 # ----------------------------------------------------------------------------
+# Parts of the last analysiere() run that failed; erleben.py does not cache such a result.
+AUSFAELLE = []
+
+
 def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=True, bewegung=None, musik=True):
     import librosa
     tmp = tempfile.mkdtemp(prefix="anker_")
@@ -593,12 +597,14 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
                 bild_ton = tonbild.passung(bild, ton_ev, dauer)
         except Exception as e:
             print("Warnung: Passung von Bild und Ton fehlgeschlagen: %s" % e, file=sys.stderr)
+            AUSFAELLE.append("picture/sound match")
         try:
             import klang as klang_modul
             nz = len(ton_ev["zeiten"]) if ton_ev else None
             klang_feld = klang_modul.beschreibe(y, sr, nz, dauer, mit_modell=klang)
         except Exception as e:
             print("Warnung: Klangbeschreibung fehlgeschlagen: %s" % e, file=sys.stderr)
+            AUSFAELLE.append("sound description")
         # Musik (musik.py, Analyse-Kern aus hoerbild/) und Vergleich mit Schnitten und Bewegung; bricht nie ab
         musik_feld, musik_hinweis = None, "aus (--ohne-musik)"
         if musik:
@@ -609,6 +615,10 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
             except Exception as e:
                 print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
                 musik_feld, musik_hinweis = None, "Musikanalyse fehlgeschlagen"
+            # musik.analysiere never raises: a failure only shows in the note or a missing comparison
+            if (musik_feld is None and str(musik_hinweis).startswith("Musikanalyse fehlgeschlagen")) or (
+                    musik_feld and musik_feld.get("zuverlaessig") and musik_feld.get("vergleich") is None):
+                AUSFAELLE.append("music analysis")
         return {
             "tempo_bpm": r(tempo, 1) if tempo else None,
             "beats": [r(t, 2) for t in beats],
@@ -902,6 +912,7 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
             "  ffmpeg -ss <start> -t <laenge> -i \"%s\" -c copy teil.mp4\n"
             "Oder mit --erlaube-lang trotzdem analysieren." % (info["dauer"] / 60.0, MAX_DAUER_S // 60, video))
     os.makedirs(ausgabeordner, exist_ok=True)
+    AUSFAELLE.clear()
     for sub in ("streifen", "uebergaenge", "spuren"):
         p = os.path.join(ausgabeordner, sub)
         if os.path.isdir(p):
@@ -982,10 +993,12 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
                 bild = tonbild.bild_ereignisse(klein, fps)
             except Exception as e:
                 print("Warnung: Bild-Ereignisse nicht berechenbar: %s" % e, file=sys.stderr)
+                AUSFAELLE.append("picture events")
             ton = analysiere_ton(video, [c / fps for c in cuts], dauer, sprache, None, bild=bild, klang=klang,
                                  bewegung=energie, musik=musik)
         except Exception as e:
             print("Warnung: Tonanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
+            AUSFAELLE.append("sound analysis")
             ton = None
 
     ergebnis = {

@@ -1,6 +1,8 @@
 """Result cache: a second run on the same video with the same options reuses the measurement,
 --fresh and other options measure again, a changed file is not mistaken for the old one.
 Run: python tests/test_cache.py  (needs ffmpeg, about a minute)"""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -79,5 +81,63 @@ with tempfile.TemporaryDirectory() as t:
     (aus / "zeitachse.png").unlink()
     _, out7, _ = lauf(video, aus, "--no-motion")
     assert "cache: reused" not in out7, out7
+
+# A part that failed must not be cached: the next run has to try it again.
+import anker  # noqa: E402
+import bewegungsbild  # noqa: E402
+import klang  # noqa: E402
+import motion  # noqa: E402
+import musik  # noqa: E402
+
+
+def kaputt(*a, **k):
+    raise RuntimeError("broken on purpose")
+
+
+def im_prozess(video, aus, ersetzt, *mehr):
+    """erleben.main() in this process with some functions replaced; returns the printed text."""
+    standard = [(anker, "erkenne_sprache_woerter", lambda *a, **k: ([], None, [], None)),
+                (klang, "gehoert", lambda y, sr: ("a tone", "fake")), (klang, "hoer_modell_da", lambda: True)]
+    alt, argv = {}, sys.argv
+    for modul, name, neu in standard + ersetzt:
+        alt.setdefault((modul, name), getattr(modul, name))
+        setattr(modul, name, neu)
+    sys.argv = ["erleben.py", str(video), "--out", str(aus), "--measure-only", *mehr]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as aus_text, contextlib.redirect_stderr(io.StringIO()):
+            erleben.main()
+    finally:
+        sys.argv = argv
+        for (modul, name), wert in alt.items():
+            setattr(modul, name, wert)
+    return aus_text.getvalue()
+
+
+os.environ["VIDEO_SENSE_NICHT_FRAGEN"] = "1"
+with tempfile.TemporaryDirectory() as t:
+    video, aus = Path(t) / "clip.mp4", Path(t) / "aus"
+    clip(video, "red")
+    ausfaelle = {
+        "speech recognition": (anker, "erkenne_sprache_woerter", lambda *a, **k: ([], None, [], "boom")),
+        "hidden shape search": (bewegungsbild, "versteckt", kaputt),
+        "music analysis": (musik, "analysiere", kaputt),
+        "motion timing": (motion, "analyse", kaputt),
+        "listening model": (klang, "gehoert", lambda y, sr: (None, None)),
+    }
+    for name, ersatz in ausfaelle.items():
+        text = im_prozess(video, aus, [ersatz])
+        assert "not cached" in text and name in text, (name, text)
+        assert not (aus / erleben.CACHE_DATEI).exists(), name
+        if name == "hidden shape search":
+            assert "search for hidden shapes is incomplete" in (aus / "bericht.md").read_text(encoding="utf-8")
+
+    assert "cache: reused" not in im_prozess(video, aus, [])
+    assert "cache: reused" in im_prozess(video, aus, [])
+
+    # No listening model set up: cached all the same, but measured again once the model can be reached.
+    fehlt = [(klang, "gehoert", lambda y, sr: (None, None)), (klang, "hoer_modell_da", lambda: False)]
+    assert "not cached" not in im_prozess(video, aus, fehlt, "--fresh")
+    assert "cache: reused" in im_prozess(video, aus, fehlt)
+    assert "cache: reused" not in im_prozess(video, aus, [])
 
 print(f"ok: result cache (first run {t1:.1f} s, cached {t2:.1f} s, --fresh {t3:.1f} s)")
