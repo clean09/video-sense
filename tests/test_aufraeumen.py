@@ -58,6 +58,10 @@ with tempfile.TemporaryDirectory() as t:
     loesche(p)
     assert not p.exists(), "ein reiner Ausgabeordner verschwindet ganz"
 
+    p = ordner(t, "nur_messwerte", ["cache.json", "motion.json", "motion.md"])
+    loesche(p)
+    assert rest(p) == ["cache.json", "motion.json", "motion.md"], "ohne anker.json oder bericht.md kein Ausgabeordner"
+
     p = ordner(t, "url", ERZEUGT + ["quelle.txt", "quelle.mp4", "quelle.json"])
     loesche(p)
     assert not p.exists(), "der Download gehoert zur Ausgabe"
