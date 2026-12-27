@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Single entry point for video-sense on Windows, macOS and Linux.
 
-    python scripts/run.py <video file or URL> [options]        measure a video (erleben.py), add --nur-anker
-    python scripts/run.py bewegung <video> <outdir> [options]  hidden shapes in noise (bewegungsbild.py)
-    python scripts/run.py echt <video> <outdir> <from> <to> [x,y,w,h] [--verlauf]   (tests/auswerten_echt.py)
+    python scripts/run.py <video file or URL> [options]        analyse a video (erleben.py); --measure-only skips the video model
+    python scripts/run.py hidden <video> <outdir> [options]    hidden shapes in noise (bewegungsbild.py)
+    python scripts/run.py real <video> <outdir> <from> <to> [x,y,w,h] [--verlauf]   hidden shapes in a real clip (tests/auswerten_echt.py)
     python scripts/run.py test                                 self test (tests/test_anker.py)
-    python scripts/run.py aufraeumen [<outdir> ...|--aelter-als DAYS] [--nur-bilder]   list or delete output folders
+    python scripts/run.py clean [<outdir> ...|--older-than DAYS] [--images-only]   list or delete output folders (aufraeumen.py)
+
+The old German subcommands (bewegung, echt, aufraeumen) and options (--aelter-als, --nur-bilder) still work.
 
 Uses the venv created by scripts/setup.py (<repo>/.venv or ~/.video-sense/venv).
 Output goes to <repo>/ausgabe/<name>/ (or $VIDEO_SENSE_OUT/<name>/; if the repo is read-only: ~/.video-sense/ausgabe).
@@ -30,16 +32,29 @@ def find_python():
     sys.exit("video-sense is not set up yet. Run once:  python %s" % (ROOT / "scripts" / "setup.py"))
 
 
+SUBCOMMANDS = {"hidden": "bewegungsbild.py", "real": "tests/auswerten_echt.py", "test": "tests/test_anker.py",
+               "clean": "aufraeumen.py"}
+ALIASES = {"bewegung": "hidden", "echt": "real", "aufraeumen": "clean"}           # German names from before
+CLEAN_OPTIONS = {"--older-than": "--aelter-als", "--images-only": "--nur-bilder"}  # aufraeumen.py still takes German
+
+
+def resolve(args):
+    """(script, arguments) for a command line; anything that is not a subcommand goes to erleben.py."""
+    name = ALIASES.get(args[0], args[0])
+    if name not in SUBCOMMANDS:
+        return ROOT / "erleben.py", args
+    rest = args[1:]
+    if name == "clean":
+        rest = [CLEAN_OPTIONS.get(a, a) for a in rest]
+    return ROOT / SUBCOMMANDS[name], rest
+
+
 def main():
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help") and len(args) == 1:
         print(__doc__)
         return
-    sub = {"bewegung": "bewegungsbild.py", "echt": "tests/auswerten_echt.py", "test": "tests/test_anker.py", "aufraeumen": "aufraeumen.py"}
-    if args[0] in sub:
-        script, rest = ROOT / sub[args[0]], args[1:]
-    else:
-        script, rest = ROOT / "erleben.py", args
+    script, rest = resolve(args)
     env = dict(os.environ)
     env.setdefault("PYTHONIOENCODING", "utf-8")
     if "VIDEO_SENSE_OUT" not in env:

@@ -13,9 +13,9 @@ In `bewegungsbilder/szene_XX/` (six longest scenes):
 ## Manual runs
 
 ```
-python <ROOT>/scripts/run.py bewegung <video> <outdir> [--ausschnitt x,y,w,h] [--von s] [--bis s]
-python <ROOT>/scripts/run.py bewegung <video> <outdir> --verlauf        # up to 16 short windows (0.2 s) side by side: top motion, bottom flicker; use when the shape itself moves, rotates or grows
-python <ROOT>/scripts/run.py echt <video> <outdir> <from> <to> [x,y,w,h] [--verlauf]   # tries all maps and picks one by split-half test (reliability >= 0.5)
+python <ROOT>/scripts/run.py hidden <video> <outdir> [--ausschnitt x,y,w,h] [--von s] [--bis s]
+python <ROOT>/scripts/run.py hidden <video> <outdir> --verlauf        # up to 16 short windows (0.2 s) side by side: top motion, bottom flicker; use when the shape itself moves, rotates or grows
+python <ROOT>/scripts/run.py real <video> <outdir> <from> <to> [x,y,w,h] [--verlauf]   # tries all maps and picks one by split-half test (reliability >= 0.5)
 ```
 
 ## Measured performance (generated test videos)

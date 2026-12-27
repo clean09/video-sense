@@ -77,9 +77,9 @@ Further: `references/hidden-shapes.md`, `references/report-guide.md`, `reference
 One run leaves 50 to 500 MB of images. After you have written about the video, ask the user in one line whether they still need the output folder (printed as `AUSGABE:` at the end of the run). If not, delete it:
 
 ```
-python <ROOT>/scripts/run.py aufraeumen "<output folder>"              # delete everything
-python <ROOT>/scripts/run.py aufraeumen --nur-bilder "<output folder>" # keep bericht.md and anker.json
-python <ROOT>/scripts/run.py aufraeumen                                # list all output folders with size
+python <ROOT>/scripts/run.py clean "<output folder>"              # delete everything
+python <ROOT>/scripts/run.py clean --images-only "<output folder>" # keep bericht.md and anker.json
+python <ROOT>/scripts/run.py clean                                # list all output folders with size
 ```
 
 Only delete after the user said so. It removes only folders that contain `anker.json` or `bericht.md`.
