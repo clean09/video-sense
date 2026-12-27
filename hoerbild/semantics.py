@@ -1,31 +1,32 @@
-# Aus Hoerbild uebernommen (https://github.com/clean09/hoerbild, MIT-Lizenz). Nur der Analyse-Kern: keine Oberflaeche,
-# kein Player, kein Lyrics-Download, kein Netzwerk. Vom Original abweichend: Importe als Paket, ohne Zeichen-/Kommandozeilenteil.
+# Taken from Hoerbild (https://github.com/clean09/hoerbild, MIT license). Analysis core only: no user interface,
+# no player, no lyrics download, no network. Differences from the original: package imports, no drawing/command line part.
 """
-semantics.py – Übersetzt psychoakustische Messwerte in Sprache für LLMs
+semantics.py – translates psychoacoustic measurements into language for LLMs
 
-Ein Sprachmodell kann mit einer 128×10 000-Matrix nichts anfangen. Es versteht
-aber sehr gut Sätze wie „ab 0:47 wird es schlagartig laut, hell und dicht –
-klingt wie ein Drop“. Dieses Modul baut genau diese Brücke:
+A language model cannot do anything with a 128×10,000 matrix. It does,
+however, understand sentences like "from 0:47 it suddenly gets loud, bright
+and dense – sounds like a drop" very well. This module builds exactly that
+bridge:
 
-    Zahlen (librosa)  →  Regeln (if/else)  →  Begriffe  →  JSON + Fließtext
+    numbers (librosa)  →  rules (if/else)  →  terms  →  JSON + prose
 
-Aufbau der Ausgabe (JSON):
-    schema / hinweise_fuer_llm   – wie das LLM die Datei lesen soll
-    metadaten                    – Tempo, Tonart, Gesamtdynamik, Klang, Emotion
-    struktur                     – Formschema (A B A' C …), Höhepunkt, Spannungsbogen
-    zeitlicher_verlauf           – ein Objekt pro Segment mit
+Layout of the output (JSON; the keys are still German for now):
+    schema / hinweise_fuer_llm   – how the LLM should read the file
+    metadaten                    – tempo, key, overall dynamics, sound, emotion
+    struktur                     – form (A B A' C …), climax, energy arc
+    zeitlicher_verlauf           – one object per segment with
                                    zeitspanne, dynamisches_level, frequenz_charakter,
                                    rhythmische_aktivitaet, harmonische_wirkung,
                                    emotionale_wirkung, veraenderung_zum_vorherigen,
                                    beschreibung
-    ereignisse                   – Drops, Breaks, Pausen, stärkste Akzente
-    kurven                       – 1 Wert pro Sekunde (Lautheit, Helligkeit …)
-    zusammenfassung_fuer_llm     – Fließtext
-    glossar / methodik           – Begriffe und Grenzen der Analyse
+    ereignisse                   – drops, breaks, pauses, strongest accents
+    kurven                       – 1 value per second (loudness, brightness …)
+    zusammenfassung_fuer_llm     – prose
+    glossar / methodik           – terms and limits of the analysis
 
-Alle Übersetzungsregeln stehen als lesbare Schwellwert-Tabellen in den
-Funktionen `beschreibe_*`. Sie wurden an echter Popmusik geeicht, sind aber
-Heuristiken – keine Wahrheit. Das steht auch so im JSON.
+All translation rules are readable threshold tables in the `beschreibe_*`
+functions. They were calibrated on real pop music, but they are heuristics –
+not the truth. The JSON says so too.
 """
 
 from __future__ import annotations
@@ -51,52 +52,51 @@ ProgressFn = Callable[[float, str], None]
 EPS = 1e-12
 
 # --------------------------------------------------------------------------- #
-# Konfiguration
+# Configuration
 # --------------------------------------------------------------------------- #
 @dataclass
 class SemanticConfig:
-    segment_modus: str = "auto"        # "auto" (Struktur + Energie) | "fest"
-    fenster_s: float = 15.0            # Fensterlänge im Modus "fest"
-    min_segment_s: float = 8.0         # kürzester erlaubter Abschnitt (auto)
-    max_segment_s: float = 40.0        # längere Abschnitte werden geteilt
-    kernel_beats: int = 16             # Größe des Struktur-Detektors (4 Takte)
-    kurven_aufloesung_s: float = 1.0   # Abtastung der Verlaufskurven
-    max_akkorde_pro_segment: int = 24  # Länge der Akkordfolge im JSON
+    segment_modus: str = "auto"        # "auto" (structure + energy) | "fest" (fixed windows)
+    fenster_s: float = 15.0            # window length in "fest" mode
+    min_segment_s: float = 8.0         # shortest allowed section (auto)
+    max_segment_s: float = 40.0        # longer sections are split
+    kernel_beats: int = 16             # size of the structure detector (4 bars)
+    kurven_aufloesung_s: float = 1.0   # sampling of the time curves
+    max_akkorde_pro_segment: int = 24  # length of the chord sequence in the JSON
 
 
 # --------------------------------------------------------------------------- #
-# Musikalische Konstanten
+# Musical constants
 # --------------------------------------------------------------------------- #
-# Frequenzbänder, wie sie Tontechniker beschreiben (Hz)
+# Frequency bands as sound engineers describe them (Hz)
 BAENDER = [
-    # key,            Name,           von,  bis,   Wirkung
-    ("sub_bass",      "Sub-Bass",       20,    60, "körperlich spürbares Grollen, eher gefühlt als gehört"),
-    ("bass",          "Bass",           60,   250, "Fundament, Wärme, Druck, Kick und Bassline"),
-    ("untere_mitten", "Untere Mitten", 250,   500, "Körper und Fülle; zu viel wirkt dumpf oder mulmig"),
-    ("mitten",        "Mitten",        500,  2000, "Kern von Stimme und Instrumenten, Grundtöne"),
-    ("obere_mitten",  "Obere Mitten", 2000,  4000, "Präsenz, Verständlichkeit, Biss – das Ohr ist hier am empfindlichsten"),
-    ("praesenz",      "Präsenz",      4000,  6000, "Klarheit, Nähe, Konsonanten, Anschläge"),
-    ("brillanz",      "Brillanz/Air", 6000, 11025, "Glanz, Luftigkeit, Becken, Hi-Hats, Zischlaute"),
+    # key,            name,         from,    to,   effect
+    ("sub_bass",      "Sub-bass",       20,    60, "rumble you feel in your body more than you hear it"),
+    ("bass",          "Bass",           60,   250, "foundation, warmth, pressure, kick and bass line"),
+    ("untere_mitten", "Low mids",      250,   500, "body and fullness; too much sounds dull or muddy"),
+    ("mitten",        "Mids",          500,  2000, "core of voice and instruments, fundamentals"),
+    ("obere_mitten",  "Upper mids",   2000,  4000, "presence, intelligibility, bite – the ear is most sensitive here"),
+    ("praesenz",      "Presence",     4000,  6000, "clarity, closeness, consonants, attacks"),
+    ("brillanz",      "Brilliance/air", 6000, 11025, "shine, airiness, cymbals, hi-hats, sibilance"),
 ]
 
 TOENE_INT = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
-TOENE_DE = ["C", "Cis", "D", "Es", "E", "F", "Fis", "G", "As", "A", "B", "H"]
 
-# Krumhansl-Kessler-Tonartprofile (wahrgenommene Stabilität jedes Tons)
+# Krumhansl-Kessler key profiles (perceived stability of each tone)
 KK_DUR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
 KK_MOLL = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
 
-# Akkord-Schablonen: (Kürzel, Intervalle, deutscher Name, Spannung 0..1, Gewicht)
+# Chord templates: (symbol, intervals, name, tension 0..1, weight)
 AKKORDTYPEN = [
-    ("",     (0, 4, 7),     "Dur",                0.0, 1.00),
-    ("m",    (0, 3, 7),     "Moll",               0.1, 1.00),
-    ("7",    (0, 4, 7, 10), "Dominantseptakkord", 0.5, 0.93),
-    ("maj7", (0, 4, 7, 11), "großer Septakkord",  0.3, 0.92),
-    ("m7",   (0, 3, 7, 10), "Moll-Septakkord",    0.3, 0.93),
-    ("sus4", (0, 5, 7),     "Quartvorhalt",       0.4, 0.90),
-    ("sus2", (0, 2, 7),     "Sekundvorhalt",      0.3, 0.88),
-    ("dim",  (0, 3, 6),     "vermindert",         0.9, 0.88),
-    ("aug",  (0, 4, 8),     "übermäßig",          0.9, 0.86),
+    ("",     (0, 4, 7),     "major",            0.0, 1.00),
+    ("m",    (0, 3, 7),     "minor",            0.1, 1.00),
+    ("7",    (0, 4, 7, 10), "dominant seventh", 0.5, 0.93),
+    ("maj7", (0, 4, 7, 11), "major seventh",    0.3, 0.92),
+    ("m7",   (0, 3, 7, 10), "minor seventh",    0.3, 0.93),
+    ("sus4", (0, 5, 7),     "suspended fourth", 0.4, 0.90),
+    ("sus2", (0, 2, 7),     "suspended second", 0.3, 0.88),
+    ("dim",  (0, 3, 6),     "diminished",       0.9, 0.88),
+    ("aug",  (0, 4, 8),     "augmented",        0.9, 0.86),
 ]
 
 
@@ -116,10 +116,10 @@ AKKORD_NAMEN, AKKORD_TYPEN, AKKORD_MATRIX = _akkord_schablonen()
 
 
 # --------------------------------------------------------------------------- #
-# Kleine Helfer
+# Small helpers
 # --------------------------------------------------------------------------- #
 def _r(x, n: int = 2):
-    """Rundet und macht NumPy-Zahlen JSON-tauglich."""
+    """Rounds and makes NumPy numbers JSON-safe."""
     if x is None:
         return None
     x = float(x)
@@ -138,8 +138,8 @@ def _mmss(t: float) -> str:
 
 
 def _stufe(wert: float, tabelle: Sequence[tuple]) -> tuple:
-    """Gibt den ersten Tabelleneintrag zurück, dessen Grenze > wert ist.
-    Tabelle: [(grenze, ...), ..., (inf, ...)] – liest sich wie eine if/elif-Kette."""
+    """Returns the first table entry whose limit is > wert.
+    Table: [(limit, ...), ..., (inf, ...)] – reads like an if/elif chain."""
     for zeile in tabelle:
         if wert < zeile[0]:
             return zeile[1:]
@@ -155,257 +155,257 @@ def _norm(x: float, lo: float, hi: float) -> float:
 
 
 # --------------------------------------------------------------------------- #
-# 1. ÜBERSETZUNGSREGELN (Zahl → Begriff)
+# 1. TRANSLATION RULES (number → term)
 # --------------------------------------------------------------------------- #
-# Jede Funktion ist eine lesbare if/else-Treppe. Grenzen = obere Schranke.
+# Each function is a readable if/else ladder. Limits = upper bound.
 
 def beschreibe_tempo(bpm: float) -> dict:
     stufe, ital, gefuehl = _stufe(bpm, [
-        (60,  "sehr langsam", "Largo/Grave", "schwer, feierlich, meditativ, fast schwebend"),
-        (80,  "langsam", "Adagio/Andante", "ruhig, intim, getragen"),
-        (100, "gemäßigt", "Andante/Moderato", "gelassen, schlendernd, nachdenklich – typisch für Boom-Bap, Soul und groovige Balladen"),
-        (120, "mäßig bewegt", "Moderato/Allegretto", "moderates Gehtempo, entspannt, natürlich"),
-        (130, "lebhaft", "Allegro", "aufgeweckt, tanzbar – klassisches Pop- und House-Tempo"),
-        (150, "schnell", "Allegro/Vivace", "hochenergetisch, treibend"),
-        (170, "sehr schnell", "Presto", "gehetzt, euphorisch oder aggressiv; wird oft im halben Tempo mitgewippt"),
-        (np.inf, "äußerst schnell", "Prestissimo", "rasend; meist als Half-Time empfunden (Drum & Bass, Punk, Hardcore)"),
+        (60,  "very slow", "Largo/Grave", "heavy, solemn, meditative, almost floating"),
+        (80,  "slow", "Adagio/Andante", "calm, intimate, stately"),
+        (100, "moderate", "Andante/Moderato", "relaxed, strolling, thoughtful – typical for boom bap, soul and groovy ballads"),
+        (120, "medium", "Moderato/Allegretto", "moderate walking pace, easy, natural"),
+        (130, "lively", "Allegro", "upbeat, danceable – classic pop and house tempo"),
+        (150, "fast", "Allegro/Vivace", "high-energy, driving"),
+        (170, "very fast", "Presto", "rushed, euphoric or aggressive; often bobbed to at half tempo"),
+        (np.inf, "extremely fast", "Prestissimo", "frantic; usually felt as half-time (drum and bass, punk, hardcore)"),
     ])
     hinweis = None
     if bpm >= 150:
-        hinweis = f"Körperlich wird oft das halbe Tempo (≈{bpm / 2:.0f} BPM) mitgenickt."
+        hinweis = f"The body often nods along at half tempo (≈{bpm / 2:.0f} BPM)."
     elif bpm < 75:
-        hinweis = f"Möglicherweise wird das doppelte Tempo (≈{bpm * 2:.0f} BPM) als Puls gefühlt (Hi-Hats, Double-Time)."
+        hinweis = f"The pulse may be felt at double tempo (≈{bpm * 2:.0f} BPM) (hi-hats, double-time)."
     return {"bpm": _r(bpm, 1), "stufe": stufe, "italienisch": ital,
             "gefuehl": gefuehl, "alternative_wahrnehmung": hinweis}
 
 
 def beschreibe_lautstaerke(rms_dbfs: float) -> dict:
-    """Absolute Lautstärke (digitaler Pegel). Moderne Masters liegen laut."""
+    """Absolute loudness (digital level). Modern masters are loud."""
     kuerzel, name, bild = _stufe(rms_dbfs, [
-        (-46, "ppp", "Pianississimo", "an der Hörschwelle, fast Stille"),
-        (-36, "pp",  "Pianissimo",    "Flüstern, sehr intim"),
-        (-28, "p",   "Piano",         "leise, zurückgenommen, nah"),
-        (-22, "mp",  "Mezzopiano",    "gedämpfte Konversationslautstärke"),
-        (-17, "mf",  "Mezzoforte",    "kräftige Konversationslautstärke"),
-        (-13, "f",   "Forte",         "laut, präsent, raumfüllend"),
-        (-9,  "ff",  "Fortissimo",    "sehr laut, kraftvoll, mitreißend"),
-        (np.inf, "fff", "Fortississimo", "explosiver Ausbruch, maximale Lautheit"),
+        (-46, "ppp", "Pianississimo", "at the threshold of hearing, almost silence"),
+        (-36, "pp",  "Pianissimo",    "a whisper, very intimate"),
+        (-28, "p",   "Piano",         "quiet, held back, close"),
+        (-22, "mp",  "Mezzopiano",    "subdued conversation level"),
+        (-17, "mf",  "Mezzoforte",    "strong conversation level"),
+        (-13, "f",   "Forte",         "loud, present, room-filling"),
+        (-9,  "ff",  "Fortissimo",    "very loud, powerful, rousing"),
+        (np.inf, "fff", "Fortississimo", "explosive outburst, maximum loudness"),
     ])
     return {"stufe": kuerzel, "name": name, "bild": bild}
 
 
 def beschreibe_relative_lautstaerke(diff_db: float) -> str:
     return _stufe(diff_db, [
-        (-10, "deutlich leiser als der Rest des Songs – Rückzug, Atempause"),
-        (-4,  "leiser als der Durchschnitt – zurückgenommen"),
-        (-1.5, "etwas leiser als der Durchschnitt"),
-        (1.5, "durchschnittliche Lautstärke des Songs"),
-        (4,   "etwas lauter als der Durchschnitt"),
-        (8,   "lauter als der Durchschnitt – gesteigerte Energie"),
-        (np.inf, "deutlich lauter – Höhepunkt, Ausbruch"),
+        (-10, "much quieter than the rest of the song – pull-back, breather"),
+        (-4,  "quieter than average – held back"),
+        (-1.5, "slightly quieter than average"),
+        (1.5, "the song's average loudness"),
+        (4,   "slightly louder than average"),
+        (8,   "louder than average – raised energy"),
+        (np.inf, "much louder – climax, outburst"),
     ])[0]
 
 
 def beschreibe_verlauf(aenderung_db: float) -> str:
     return _stufe(aenderung_db, [
-        (-8, "starkes Decrescendo – fällt deutlich ab, verklingt"),
-        (-3, "Decrescendo – wird allmählich leiser"),
-        (3,  "gleichbleibende Lautstärke"),
-        (8,  "Crescendo – baut sich auf"),
-        (np.inf, "starkes Crescendo – steigert sich massiv (Build-up)"),
+        (-8, "strong decrescendo – drops off clearly, fades away"),
+        (-3, "decrescendo – gradually getting quieter"),
+        (3,  "steady loudness"),
+        (8,  "crescendo – building up"),
+        (np.inf, "strong crescendo – massive rise (build-up)"),
     ])[0]
 
 
 def beschreibe_kompression(crest_db: float) -> str:
-    """Crest-Faktor = Spitze minus Mittelwert. Klein = platt gedrückt."""
+    """Crest factor = peak minus average. Small = squashed flat."""
     return _stufe(crest_db, [
-        (8,  "sehr stark komprimiert und limitiert – laut gemastert, kaum Mikro-Dynamik, wirkt dicht und anstrengend"),
-        (11, "stark komprimiert – typisch für modernen Pop, Rap und EDM: druckvoll und gleichmäßig"),
-        (14, "moderat komprimiert – Druck mit spürbaren Akzenten"),
-        (18, "natürliche Dynamik – Anschläge und Akzente atmen (Rock, Jazz, Akustik)"),
-        (np.inf, "sehr große Dynamik – unkomprimiert, wie Klassik oder Filmmusik"),
+        (8,  "very heavily compressed and limited – mastered loud, hardly any micro-dynamics, dense and fatiguing"),
+        (11, "heavily compressed – typical of modern pop, rap and EDM: punchy and even"),
+        (14, "moderately compressed – punch with noticeable accents"),
+        (18, "natural dynamics – attacks and accents breathe (rock, jazz, acoustic)"),
+        (np.inf, "very wide dynamics – uncompressed, like classical or film music"),
     ])[0]
 
 
 def beschreibe_dynamikumfang(lra_db: float) -> str:
     return _stufe(lra_db, [
-        (3,  "praktisch keine Laut-Leise-Kontraste, konstante Wand"),
-        (6,  "geringe Kontraste, recht gleichförmig"),
-        (10, "moderate Kontraste zwischen ruhigen und lauten Teilen"),
-        (15, "deutliche Kontraste, dramaturgisch gestaltet"),
-        (np.inf, "dramatische Kontraste zwischen Flüstern und Ausbruch"),
+        (3,  "practically no loud-quiet contrast, a constant wall"),
+        (6,  "little contrast, fairly uniform"),
+        (10, "moderate contrast between calm and loud parts"),
+        (15, "clear contrasts, dramaturgically shaped"),
+        (np.inf, "dramatic contrasts between whisper and outburst"),
     ])[0]
 
 
 def beschreibe_helligkeit(centroid_hz: float) -> str:
-    """Spektraler Schwerpunkt ≈ wahrgenommene Helligkeit (Timbre)."""
+    """Spectral centroid ≈ perceived brightness (timbre)."""
     return _stufe(centroid_hz, [
-        (900,  "sehr dunkel und gedeckt – wie durch eine Wand gehört"),
-        (1400, "dunkel, warm und weich"),
-        (2000, "warm-ausgewogen, eher rund"),
-        (2700, "ausgewogen und natürlich"),
-        (3500, "hell, klar, präsent"),
-        (4500, "sehr hell und brillant, teils scharf"),
-        (np.inf, "grell, zischend, höhenlastig"),
+        (900,  "very dark and muffled – as if heard through a wall"),
+        (1400, "dark, warm and soft"),
+        (2000, "warm-balanced, rather round"),
+        (2700, "balanced and natural"),
+        (3500, "bright, clear, present"),
+        (4500, "very bright and brilliant, partly sharp"),
+        (np.inf, "piercing, hissing, treble-heavy"),
     ])[0]
 
 
 def beschreibe_bass_hoehen(verhaeltnis_db: float) -> str:
-    """Wahrgenommenes (A-gewichtetes) Verhältnis tiefe (<250 Hz) zu hohen
-    (>2 kHz) Frequenzen in dB. Positiv = Bass überwiegt."""
+    """Perceived (A-weighted) ratio of low (<250 Hz) to high (>2 kHz)
+    frequencies in dB. Positive = bass dominates."""
     return _stufe(verhaeltnis_db, [
-        (-15, "hoher Anteil an oberen Mitten und Höhen – Klarheit, Präsenz, Helligkeit, eher schlank im Fundament"),
-        (-10, "höhenbetont – luftig, klar, eher leichtfüßig"),
-        (-5,  "ausgewogen zwischen Fundament und Höhen"),
-        (0,   "bassbetont – warm, satt, geerdet"),
-        (np.inf, "dominanter, physisch spürbarer Bass – Düsterheit, Wucht, Fundament steht im Vordergrund"),
+        (-15, "lots of upper mids and highs – clarity, presence, brightness, rather lean low end"),
+        (-10, "treble-leaning – airy, clear, rather light-footed"),
+        (-5,  "balanced between low end and highs"),
+        (0,   "bass-leaning – warm, full, grounded"),
+        (np.inf, "dominant, physically felt bass – darkness, weight, the low end is in the foreground"),
     ])[0]
 
 
 def beschreibe_textur(flatness: float) -> str:
-    """Spektrale Flachheit: 0 = reine Töne, 1 = weißes Rauschen."""
+    """Spectral flatness: 0 = pure tones, 1 = white noise."""
     return _stufe(flatness, [
-        (0.005, "sehr tonal – klare Töne und Harmonien, kaum Geräusch"),
-        (0.02,  "überwiegend tonal mit leichten Geräuschanteilen"),
-        (0.06,  "gemischt – Töne plus deutliche Geräusch-, Atem- oder Perkussionsanteile"),
-        (0.15,  "geräuschbetont – viel Perkussion, Verzerrung oder Rauschen"),
-        (np.inf, "überwiegend Geräusch/Rauschen, kaum Tonhöhe erkennbar"),
+        (0.005, "very tonal – clear tones and harmonies, hardly any noise"),
+        (0.02,  "mostly tonal with slight noise content"),
+        (0.06,  "mixed – tones plus clear noise, breath or percussion content"),
+        (0.15,  "noise-leaning – lots of percussion, distortion or hiss"),
+        (np.inf, "mostly noise/hiss, hardly any recognizable pitch"),
     ])[0]
 
 
 def beschreibe_durchhoerbarkeit(kontrast_db: float) -> str:
-    """Spektraler Kontrast: Abstand zwischen Spitzen und Tälern im Spektrum."""
+    """Spectral contrast: distance between peaks and valleys in the spectrum."""
     return _stufe(kontrast_db, [
-        (16, "dichte, verschmolzene Klangwand – Einzelheiten schwer herauszuhören"),
-        (20, "kompakter Mix, Elemente teilweise verschmolzen"),
-        (24, "gut durchhörbar, Elemente klar getrennt"),
-        (np.inf, "sehr transparent und luftig, einzelne Klänge stehen frei"),
+        (16, "dense, fused wall of sound – details are hard to pick out"),
+        (20, "compact mix, elements partly fused"),
+        (24, "easy to follow, elements clearly separated"),
+        (np.inf, "very transparent and airy, individual sounds stand free"),
     ])[0]
 
 
 def beschreibe_dichte(onsets_pro_s: float) -> str:
     return _stufe(onsets_pro_s, [
-        (0.5, "fast keine neuen Klangeinsätze – flächig, stehend"),
-        (1.5, "spärliche Einsätze – ruhig, viel Raum"),
-        (3.0, "moderate rhythmische Aktivität"),
-        (4.5, "lebhaft, viele Einsätze"),
-        (6.0, "sehr dicht und geschäftig"),
-        (np.inf, "hektisch, extrem dichte Ereignisfolge (schnelle Hi-Hats, Rolls, Rap-Silben)"),
+        (0.5, "almost no new sound onsets – sustained, static"),
+        (1.5, "sparse onsets – calm, lots of space"),
+        (3.0, "moderate rhythmic activity"),
+        (4.5, "lively, many onsets"),
+        (6.0, "very dense and busy"),
+        (np.inf, "hectic, extremely dense stream of events (fast hi-hats, rolls, rap syllables)"),
     ])[0]
 
 
 def beschreibe_puls(klarheit: float) -> str:
     return _stufe(klarheit, [
-        (0.15, "kein fühlbarer Puls – frei, schwebend, rubato"),
-        (0.30, "schwacher Puls, eher fließend"),
-        (0.50, "erkennbarer Puls"),
-        (0.70, "klarer, gut mitzuwippender Puls"),
-        (np.inf, "sehr klarer, maschinenhaft präziser Puls – lädt zum Tanzen ein"),
+        (0.15, "no tangible pulse – free, floating, rubato"),
+        (0.30, "weak pulse, rather flowing"),
+        (0.50, "recognizable pulse"),
+        (0.70, "clear pulse that is easy to bob to"),
+        (np.inf, "very clear, machine-precise pulse – invites dancing"),
     ])[0]
 
 
 def beschreibe_synkopierung(verhaeltnis: float) -> str:
-    """Stärke der Einsätze zwischen den Schlägen relativ zu denen auf den Schlägen."""
+    """Strength of the onsets between the beats relative to those on the beats."""
     return _stufe(verhaeltnis, [
-        (0.35, "geradlinig – Akzente fast nur auf den Schlägen (marschartig, Four-on-the-Floor)"),
-        (0.60, "überwiegend auf dem Schlag mit einzelnen Offbeats"),
-        (0.85, "deutlich synkopiert – groovig, federnd"),
-        (np.inf, "stark synkopiert – Offbeats so stark wie die Schläge (Funk, Trap, Reggae, Latin)"),
+        (0.35, "straight – accents almost only on the beats (march-like, four-on-the-floor)"),
+        (0.60, "mostly on the beat with occasional offbeats"),
+        (0.85, "clearly syncopated – groovy, bouncy"),
+        (np.inf, "heavily syncopated – offbeats as strong as the beats (funk, trap, reggae, Latin)"),
     ])[0]
 
 
 def beschreibe_perkussivitaet(anteil: float) -> str:
     return _stufe(anteil, [
-        (0.15, "kaum Perkussion – flächig, melodisch, schwebend"),
-        (0.30, "Perkussion dezent im Hintergrund"),
-        (0.45, "ausgewogenes Verhältnis von Schlagzeug und Tonalem"),
-        (0.60, "perkussiv geprägt – Drums stehen vorn"),
-        (np.inf, "perkussiv dominiert – Rhythmus und Beats bestimmen alles"),
+        (0.15, "hardly any percussion – sustained, melodic, floating"),
+        (0.30, "percussion subtle in the background"),
+        (0.45, "balanced mix of drums and tonal material"),
+        (0.60, "percussion-driven – drums are up front"),
+        (np.inf, "dominated by percussion – rhythm and beats rule everything"),
     ])[0]
 
 
 def beschreibe_tanzbarkeit(score: float) -> str:
     return _stufe(score, [
-        (0.25, "kaum tanzbar – eher zum Zuhören"),
-        (0.45, "eingeschränkt tanzbar, eher Kopfnicken"),
-        (0.65, "tanzbar, lädt zum Mitbewegen ein"),
-        (np.inf, "sehr tanzbar – Club-tauglich"),
+        (0.25, "hardly danceable – more for listening"),
+        (0.45, "only somewhat danceable, more head-nodding"),
+        (0.65, "danceable, invites you to move along"),
+        (np.inf, "very danceable – club material"),
     ])[0]
 
 
 def beschreibe_harmonische_bewegung(wechsel_pro_takt: float) -> str:
     return _stufe(wechsel_pro_takt, [
-        (0.20, "harmonische Ruhe – statisch, fast stehender Klang (Orgelpunkt, Drone, Loop auf einem Akkord)"),
-        (0.45, "ruhig – langsamer harmonischer Rhythmus, Akkorde halten lange"),
-        (0.80, "moderat – etwa ein Akkordwechsel pro Takt, typisch für Pop"),
-        (1.50, "bewegt – häufige Akkordwechsel, emotionale Dynamik"),
-        (np.inf, "sehr unruhig – schnelle Wechsel, hohe Spannung und Dynamik"),
+        (0.20, "harmonic stillness – static, almost a standing sound (pedal point, drone, one-chord loop)"),
+        (0.45, "calm – slow harmonic rhythm, chords are held long"),
+        (0.80, "moderate – about one chord change per bar, typical of pop"),
+        (1.50, "moving – frequent chord changes, emotional dynamics"),
+        (np.inf, "very restless – fast changes, high tension and dynamics"),
     ])[0]
 
 
 def beschreibe_tonale_klarheit(entropie: float) -> str:
-    """Normierte Entropie der 12 Tonklassen: 0 = ein Ton, 1 = alle gleich stark."""
+    """Normalized entropy of the 12 pitch classes: 0 = one tone, 1 = all equally strong."""
     return _stufe(entropie, [
-        (0.92, "sehr klar definierte Tonalität – wenige Töne dominieren"),
-        (0.95, "klare Tonalität"),
-        (0.97, "Tonalität erkennbar, aber angereichert oder dicht"),
-        (0.985, "tonal diffus – viele Töne gleichzeitig, cluster- oder geräuschhaft"),
-        (np.inf, "kaum Tonalität – Sprache, Perkussion oder Rauschen dominieren"),
+        (0.92, "very clearly defined tonality – few tones dominate"),
+        (0.95, "clear tonality"),
+        (0.97, "tonality recognizable, but enriched or dense"),
+        (0.985, "tonally diffuse – many tones at once, cluster-like or noisy"),
+        (np.inf, "hardly any tonality – speech, percussion or noise dominate"),
     ])[0]
 
 
 def beschreibe_tonart_sicherheit(korrelation: float) -> str:
     return _stufe(korrelation, [
-        (0.45, "unsicher – evtl. modal, atonal, sprechgesang- oder perkussionslastig"),
-        (0.60, "wahrscheinlich"),
-        (0.75, "eindeutig"),
-        (np.inf, "sehr eindeutig"),
+        (0.45, "uncertain – possibly modal, atonal, or heavy on spoken vocals or percussion"),
+        (0.60, "probable"),
+        (0.75, "clear"),
+        (np.inf, "very clear"),
     ])[0]
 
 
 def beschreibe_spannung(spannung: float) -> str:
     return _stufe(spannung, [
-        (0.15, "konsonant und aufgelöst – harmonisch entspannt"),
-        (0.30, "überwiegend konsonant mit leichten Färbungen"),
-        (0.45, "farbig – Septimen und Vorhalte erzeugen Sehnsucht oder Jazz-Flair"),
-        (np.inf, "spannungsreich – viele dissonante, ungelöste Klänge"),
+        (0.15, "consonant and resolved – harmonically relaxed"),
+        (0.30, "mostly consonant with light colouring"),
+        (0.45, "colourful – sevenths and suspensions create longing or a jazz flair"),
+        (np.inf, "full of tension – many dissonant, unresolved sounds"),
     ])[0]
 
 
 def beschreibe_emotion(valenz: float, erregung: float) -> dict:
-    """Russells Circumplex-Modell: Valenz (negativ↔positiv) × Erregung (ruhig↔aufgeregt)."""
+    """Russell's circumplex model: valence (negative↔positive) × arousal (calm↔excited)."""
     if erregung >= 0.6 and valenz >= 0.55:
-        stimmung, worte = "euphorisch", "fröhlich, ausgelassen, feiernd, triumphierend"
+        stimmung, worte = "euphoric", "happy, exuberant, celebratory, triumphant"
     elif erregung >= 0.6 and valenz < 0.45:
-        stimmung, worte = "aggressiv", "angespannt, wütend, bedrohlich, düster-treibend"
+        stimmung, worte = "aggressive", "tense, angry, menacing, dark and driving"
     elif erregung >= 0.6:
-        stimmung, worte = "energiegeladen", "aufgeputscht, kraftvoll, selbstbewusst"
+        stimmung, worte = "energetic", "pumped up, powerful, self-assured"
     elif erregung < 0.4 and valenz >= 0.55:
-        stimmung, worte = "entspannt", "zufrieden, warm, friedlich, gelöst"
+        stimmung, worte = "relaxed", "content, warm, peaceful, at ease"
     elif erregung < 0.4 and valenz < 0.45:
-        stimmung, worte = "melancholisch", "traurig, nachdenklich, einsam, düster"
+        stimmung, worte = "melancholic", "sad, thoughtful, lonely, gloomy"
     elif erregung < 0.4:
-        stimmung, worte = "ruhig", "gelassen, zurückhaltend, kontemplativ"
+        stimmung, worte = "calm", "composed, restrained, contemplative"
     elif valenz >= 0.55:
-        stimmung, worte = "beschwingt", "optimistisch, locker, freundlich"
+        stimmung, worte = "upbeat", "optimistic, easygoing, friendly"
     elif valenz < 0.45:
-        stimmung, worte = "ernst", "grüblerisch, spannungsvoll, kühl"
+        stimmung, worte = "serious", "brooding, tense, cool"
     else:
-        stimmung, worte = "neutral", "ausgeglichen, unaufgeregt"
+        stimmung, worte = "neutral", "balanced, unexcited"
     return {"stimmung": stimmung, "assoziationen": worte,
             "valenz": _r(valenz), "erregung": _r(erregung),
-            "hinweis": "Schätzung aus Tempo, Lautheit, Dichte, Helligkeit, Tongeschlecht und Dissonanz – ohne Text und Stimme."}
+            "hinweis": "Estimated from tempo, loudness, density, brightness, mode and dissonance – without lyrics or voice."}
 
 
 # --------------------------------------------------------------------------- #
-# 2. ROHMESSUNGEN (einmal für den ganzen Song, Frame für Frame)
+# 2. RAW MEASUREMENTS (once for the whole song, frame by frame)
 # --------------------------------------------------------------------------- #
 class _Messungen:
-    """Berechnet alle Frame-Kurven, die die Segmente später auswerten."""
+    """Computes all frame curves that the segments evaluate later."""
 
     def __init__(self, feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig):
         if feats.y is None:
-            raise ValueError("Das Audiosignal fehlt in den Features.")
+            raise ValueError("The audio signal is missing from the features.")
         y, sr, hop, n_fft = feats.y, feats.sr, feats.hop_length, cfg.n_fft
         self.y, self.sr, self.hop, self.n_fft = y, sr, hop, n_fft
         T = feats.mel_db.shape[1]
@@ -420,7 +420,7 @@ class _Messungen:
             a_gain = librosa.db_to_power(librosa.A_weighting(freqs, min_db=-80.0))
         self.freqs = freqs
 
-        # Energie pro Frequenzband (physikalisch und A-gewichtet/„gehört“)
+        # Energy per frequency band (physical and A-weighted / "as heard")
         self.band = np.zeros((len(BAENDER), T), dtype=np.float32)
         self.band_a = np.zeros_like(self.band)
         for i, (_, _, lo, hi, _) in enumerate(BAENDER):
@@ -429,50 +429,50 @@ class _Messungen:
                 self.band[i] = S[m].sum(axis=0)
                 self.band_a[i] = (S[m] * a_gain[m, None]).sum(axis=0)
 
-        # Klangfarbe
+        # Timbre
         mag = np.sqrt(S)
         self.centroid = librosa.feature.spectral_centroid(S=mag, sr=sr)[0]
         self.rolloff = librosa.feature.spectral_rolloff(S=mag, sr=sr, roll_percent=0.85)[0]
         self.flatness = librosa.feature.spectral_flatness(S=mag)[0]
         self.contrast = librosa.feature.spectral_contrast(S=mag, sr=sr).mean(axis=0)
 
-        # Lautstärke
+        # Loudness
         self.rms = librosa.feature.rms(y=y, frame_length=n_fft, hop_length=hop)[0][:T]
         self.rms = np.pad(self.rms, (0, T - len(self.rms)), mode="edge")
         self.rms_db = 20 * np.log10(np.maximum(self.rms, 1e-6))
-        self.a_level_db = _db(self.band_a.sum(axis=0))  # relativ, für Wahrnehmung
+        self.a_level_db = _db(self.band_a.sum(axis=0))  # relative, for perception
 
-        # Harmonisch vs. perkussiv
+        # Harmonic vs. percussive
         H, P = librosa.decompose.hpss(stft, margin=1.0)
         Hp, Pp = np.abs(H) ** 2, np.abs(P) ** 2
         self.e_harm = Hp.sum(axis=0)
         self.e_perc = Pp.sum(axis=0)
-        # Für die Gesangsanalyse (vocals.py)
+        # For the vocal analysis (vocals.py)
         self.stft_h = H
         vb = (freqs >= 250) & (freqs <= 4000)
         self.vb_h, self.vb_p = Hp[vb].sum(axis=0), Pp[vb].sum(axis=0)
         self.e_300_1k = S[(freqs >= 300) & (freqs < 1000)].sum(axis=0)
         self.e_2k_4k = S[(freqs >= 2000) & (freqs < 4000)].sum(axis=0)
 
-        # Rhythmus
+        # Rhythm
         self.onset_env = feats.onset_env
         self.onsets = librosa.onset.onset_detect(
             onset_envelope=self.onset_env, sr=sr, hop_length=hop, units="frames")
         self.beats = feats.beat_frames
         self.tempo = feats.tempo_bpm
 
-        # Harmonie
+        # Harmony
         self.chroma = feats.chroma
         self.mfcc = librosa.feature.mfcc(S=feats.mel_db, n_mfcc=20)
 
-        # Akkorde pro Schlag
+        # Chords per beat
         self.einheiten = self._zeiteinheiten()
         self.akkorde = self._akkorde_schaetzen()
 
-    # ---------------------------------------------------------------- Raster
+    # ---------------------------------------------------------------- Grid
     def _zeiteinheiten(self) -> np.ndarray:
-        """Grenzen der Analyse-Einheiten (Frames). Normalerweise Beats; ohne
-        klaren Beat ein 0,5-s-Raster."""
+        """Boundaries of the analysis units (frames). Normally beats; without a
+        clear beat a 0.5 s grid."""
         b = self.beats
         if len(b) >= 16 and np.median(np.diff(b)) * self.hop / self.sr < 2.0:
             grenzen = np.unique(np.concatenate([[0], b, [self.T]]))
@@ -484,11 +484,11 @@ class _Messungen:
     def frame_zu_zeit(self, f) -> np.ndarray:
         return librosa.frames_to_time(f, sr=self.sr, hop_length=self.hop)
 
-    # --------------------------------------------------------------- Akkorde
+    # --------------------------------------------------------------- Chords
     def _akkorde_schaetzen(self, wechsel_strafe: float = 0.12) -> list[dict]:
-        """Schablonenvergleich pro Schlag + Viterbi-Glättung: Ein Akkordwechsel
-        kostet eine kleine Strafe, damit kurze Fehlerkennungen verschwinden
-        (Akkorde halten in echter Musik meist mehrere Schläge)."""
+        """Template matching per beat + Viterbi smoothing: a chord change costs
+        a small penalty so that short misdetections disappear (in real music
+        chords usually last several beats)."""
         g = self.einheiten
         gew = np.array([t[2] for t in AKKORD_TYPEN])
         n_k = len(AKKORD_NAMEN)
@@ -499,8 +499,8 @@ class _Messungen:
             leise = float(self.rms[a:b].mean()) < 10 ** (-50 / 20)
             if nrm > EPS and not leise:
                 scores[i, :n_k] = (AKKORD_MATRIX @ (c / nrm)) * gew
-            scores[i, n_k] = 0.62  # "N" gewinnt, wenn keine Schablone gut passt
-        # Viterbi (maximiert Summe der Scores minus Wechselstrafen)
+            scores[i, n_k] = 0.62  # "N" wins if no template fits well
+        # Viterbi (maximizes the sum of scores minus change penalties)
         n = len(scores)
         if n == 0:
             return []
@@ -530,10 +530,10 @@ class _Messungen:
 
 
 # --------------------------------------------------------------------------- #
-# 3. SEGMENTIERUNG
+# 3. SEGMENTATION
 # --------------------------------------------------------------------------- #
 def _einheiten_merkmale(m: _Messungen) -> np.ndarray:
-    """Pro Zeiteinheit (Beat) ein Merkmalsvektor aus Klangfarbe + Harmonie."""
+    """Per time unit (beat) a feature vector of timbre + harmony."""
     g = m.einheiten
     mf = librosa.util.sync(m.mfcc[1:14], g, aggregate=np.mean, pad=False)
     ch = librosa.util.sync(m.chroma, g, aggregate=np.mean, pad=False)
@@ -544,9 +544,9 @@ def _einheiten_merkmale(m: _Messungen) -> np.ndarray:
 
 
 def _foote_novelty(X: np.ndarray, L: int) -> np.ndarray:
-    """Neuheitskurve nach Foote (2000): Ein Schachbrett-Kern gleitet über die
-    Diagonale der Selbstähnlichkeitsmatrix. Hohe Werte = Übergang zwischen
-    zwei in sich ähnlichen Abschnitten."""
+    """Novelty curve after Foote (2000): a checkerboard kernel slides along the
+    diagonal of the self-similarity matrix. High values = transition between
+    two sections that are each homogeneous."""
     S = X.T @ X
     n, h = S.shape[0], max(2, L // 2)
     g = np.hanning(2 * h + 2)[1:-1]
@@ -560,7 +560,7 @@ def _foote_novelty(X: np.ndarray, L: int) -> np.ndarray:
 
 
 def _energie_novelty(m: _Messungen, h: int = 8) -> np.ndarray:
-    """Wie stark ändert sich die Lautheit vor/nach jeder Einheit? (dB, auf 0..1)"""
+    """How much does loudness change before/after each unit? (dB, scaled to 0..1)"""
     g = m.einheiten
     e = np.array([_db(np.mean(m.rms[a:b] ** 2)) for a, b in zip(g[:-1], g[1:])])
     n = len(e)
@@ -573,15 +573,15 @@ def _energie_novelty(m: _Messungen, h: int = 8) -> np.ndarray:
 
 
 def segmentieren(m: _Messungen, scfg: SemanticConfig) -> tuple[list[tuple[float, float]], dict]:
-    """Liefert Liste (start_s, ende_s) und Infos zur Methode."""
+    """Returns a list of (start_s, end_s) and information about the method."""
     dauer = m.dauer
     if scfg.segment_modus == "fest" or dauer < 2 * scfg.min_segment_s:
         w = max(2.0, scfg.fenster_s if scfg.segment_modus == "fest" else dauer)
         grenzen = list(np.arange(0, dauer, w)) + [dauer]
         if len(grenzen) > 2 and grenzen[-1] - grenzen[-2] < w / 3:
-            grenzen.pop(-2)  # zu kurzes Endstück anhängen
+            grenzen.pop(-2)  # attach a too-short last piece
         return list(zip(grenzen[:-1], grenzen[1:])), {
-            "methode": f"feste Zeitfenster à {w:g} s"}
+            "methode": f"fixed time windows of {w:g} s"}
 
     X = _einheiten_merkmale(m)
     nov_s = _foote_novelty(X, scfg.kernel_beats)
@@ -590,7 +590,7 @@ def segmentieren(m: _Messungen, scfg: SemanticConfig) -> tuple[list[tuple[float,
     nov = 0.65 * nov_s[:k] + 0.35 * nov_e[:k]
     zeit = m.frame_zu_zeit(m.einheiten[:k])
 
-    # Lokale Maxima als Kandidaten
+    # Local maxima as candidates
     kand = [i for i in range(1, k - 1)
             if nov[i] >= nov[max(0, i - 4):i + 5].max() and nov[i] > 0.12]
     kand.sort(key=lambda i: -nov[i])
@@ -601,7 +601,7 @@ def segmentieren(m: _Messungen, scfg: SemanticConfig) -> tuple[list[tuple[float,
             gewaehlt.append(t)
     gewaehlt.sort()
 
-    # Zu lange Abschnitte gleichmäßig teilen
+    # Split sections that are too long into equal parts
     final = [gewaehlt[0]]
     for a, b in zip(gewaehlt[:-1], gewaehlt[1:]):
         teile = int(np.ceil((b - a) / scfg.max_segment_s))
@@ -610,14 +610,14 @@ def segmentieren(m: _Messungen, scfg: SemanticConfig) -> tuple[list[tuple[float,
         final.append(b)
     segs = list(zip(final[:-1], final[1:]))
     return segs, {
-        "methode": "automatisch: Klangfarben-/Harmonie-Wechsel (Foote-Novelty auf "
-                   "Beat-Ebene) kombiniert mit Lautheitssprüngen",
+        "methode": "automatic: timbre/harmony changes (Foote novelty at beat level) "
+                   "combined with loudness jumps",
         "min_segment_s": scfg.min_segment_s, "max_segment_s": scfg.max_segment_s,
         "_novelty": nov, "_novelty_zeit": zeit, "_X": X}
 
 
 # --------------------------------------------------------------------------- #
-# 4. MESSWERTE PRO SEGMENT
+# 4. MEASUREMENTS PER SEGMENT
 # --------------------------------------------------------------------------- #
 def _frames(m: _Messungen, t0: float, t1: float) -> slice:
     a = int(librosa.time_to_frames(t0, sr=m.sr, hop_length=m.hop))
@@ -632,7 +632,7 @@ def _messe_dynamik(m: _Messungen, sl: slice, t0: float, t1: float) -> dict:
     peak = 20 * np.log10(max(np.max(np.abs(y)), 1e-6))
     aktiv = m.rms_db[sl][m.rms_db[sl] > -70]
     umfang = float(np.percentile(aktiv, 95) - np.percentile(aktiv, 10)) if aktiv.size > 4 else 0.0
-    # Lautheitsverlauf: lineare Regression über die Zeit
+    # Loudness trend: linear regression over time
     t = m.times[sl]
     if len(t) > 4:
         steigung = np.polyfit(t - t[0], m.rms_db[sl], 1)[0]
@@ -667,7 +667,7 @@ def _messe_rhythmus(m: _Messungen, sl: slice, t0: float, t1: float) -> dict:
     ons = m.onsets[(m.onsets >= sl.start) & (m.onsets < sl.stop)]
     dichte = len(ons) / dauer
 
-    # Pulsklarheit: Autokorrelation der Onset-Kurve im Bereich 40–200 BPM
+    # Pulse clarity: autocorrelation of the onset curve in the 40–200 BPM range
     e = env - env.mean()
     klarheit = 0.0
     if len(e) > 32 and np.dot(e, e) > EPS:
@@ -678,7 +678,7 @@ def _messe_rhythmus(m: _Messungen, sl: slice, t0: float, t1: float) -> dict:
         if hi > lo:
             klarheit = float(np.max(ac[lo:hi]))
 
-    # Synkopierung: Onset-Stärke zwischen den Schlägen vs. auf den Schlägen
+    # Syncopation: onset strength between the beats vs. on the beats
     beats = m.beats[(m.beats >= sl.start) & (m.beats < sl.stop)]
     synk, regel, lokal = None, None, None
     if len(beats) >= 4:
@@ -700,26 +700,27 @@ def _messe_rhythmus(m: _Messungen, sl: slice, t0: float, t1: float) -> dict:
 
 
 def schaetze_tonart(chroma_mittel: np.ndarray) -> dict:
-    """Krumhansl-Schmuckler: Korrelation mit 24 Tonartprofilen."""
+    """Krumhansl-Schmuckler: correlation with 24 key profiles."""
     c = chroma_mittel
     if np.std(c) < EPS:
-        return {"name": "unbestimmt", "korrelation": 0.0}
+        return {"name": "undetermined", "korrelation": 0.0}
     ergebnisse = []
     for root in range(12):
-        for modus, profil in (("Dur", KK_DUR), ("Moll", KK_MOLL)):
+        for modus, profil in (("major", KK_DUR), ("minor", KK_MOLL)):
             r = float(np.corrcoef(c, np.roll(profil, root))[0, 1])
             ergebnisse.append((r, root, modus))
+    # "major" < "minor" sorts like the former "Dur" < "Moll", so ties resolve as before
     ergebnisse.sort(reverse=True)
     r, root, modus = ergebnisse[0]
-    alt = [f"{TOENE_DE[x[1]]}-{x[2]} ({x[0]:.2f})" for x in ergebnisse[1:4]]
-    if modus == "Dur":
-        parallel = f"{TOENE_DE[(root + 9) % 12]}-Moll"
+    alt = [f"{TOENE_INT[x[1]]} {x[2]} ({x[0]:.2f})" for x in ergebnisse[1:4]]
+    if modus == "major":
+        parallel = f"{TOENE_INT[(root + 9) % 12]} minor"
     else:
-        parallel = f"{TOENE_DE[(root + 3) % 12]}-Dur"
+        parallel = f"{TOENE_INT[(root + 3) % 12]} major"
     return {
-        "name": f"{TOENE_DE[root]}-{modus}",
-        "international": f"{TOENE_INT[root]} {'major' if modus == 'Dur' else 'minor'}",
-        "grundton": TOENE_DE[root], "modus": modus, "root_index": root,
+        "name": f"{TOENE_INT[root]} {modus}",
+        "international": f"{TOENE_INT[root]} {modus}",
+        "grundton": TOENE_INT[root], "modus": modus, "root_index": root,
         "korrelation": r, "sicherheit": beschreibe_tonart_sicherheit(r),
         "alternativen": alt, "paralleltonart": parallel,
         "abstand_zur_zweiten": r - ergebnisse[1][0],
@@ -747,7 +748,7 @@ def _messe_harmonie(m: _Messungen, sl: slice, scfg: SemanticConfig) -> dict:
         haeufig[a["akkord"]] = haeufig.get(a["akkord"], 0) + 1
     top = sorted(haeufig.items(), key=lambda kv: -kv[1])[:5]
 
-    # Wie stark bewegt sich das Chroma von Beat zu Beat? (0 = identisch)
+    # How much does the chroma move from beat to beat? (0 = identical)
     sync = [m.chroma[:, a["start"]:a["ende"]].mean(axis=1) for a in akk]
     fluss = 0.0
     if len(sync) > 1:
@@ -766,10 +767,10 @@ def _messe_harmonie(m: _Messungen, sl: slice, scfg: SemanticConfig) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 5. STRUKTUR: Ähnlichkeit, Labels (A B A' …), vermutete Rolle
+# 5. STRUCTURE: similarity, labels (A B A' …), presumed role
 # --------------------------------------------------------------------------- #
 def _segment_aehnlichkeit(m: _Messungen, segs, info) -> np.ndarray:
-    """Ähnlichkeit 0..1 zwischen Segmenten aus Klangfarbe, Harmonie, Energie."""
+    """Similarity 0..1 between segments from timbre, harmony, energy."""
     vek = []
     for t0, t1 in segs:
         sl = _frames(m, t0, t1)
@@ -786,11 +787,11 @@ def _segment_aehnlichkeit(m: _Messungen, segs, info) -> np.ndarray:
     for i in range(n):
         for j in range(n):
             D[i, j] = np.sqrt(np.mean((V[i] - V[j]) ** 2))
-    return np.exp(-D ** 2 / 2.0)  # Distanz → Ähnlichkeit
+    return np.exp(-D ** 2 / 2.0)  # distance → similarity
 
 
 def strukturiere(segs, mess, A: np.ndarray) -> list[dict]:
-    """Vergibt Buchstaben für wiederkehrende Teile und rät die Funktion."""
+    """Assigns letters to recurring parts and guesses their function."""
     n = len(segs)
     labels, basis = [None] * n, [None] * n
     naechster = 0
@@ -818,22 +819,23 @@ def strukturiere(segs, mess, A: np.ndarray) -> list[dict]:
         dur = segs[i][1] - segs[i][0]
         e = energie[i]
         aend = mess[i]["dyn"]["aenderung_db"]
+        # vocals.py looks for "Refrain" (English: chorus) in these role texts; keep that word.
         if i == 0 and (e < med - 2 or dur < 20) and n > 2:
             r = "Intro"
         elif i == n - 1 and n > 2 and (e < med - 2 or aend < -4):
             r = "Outro"
         elif stamm[i] == lautester_wdh and e >= med - 1:
-            r = "Refrain/Hook-Kandidat (wiederkehrend, energiereich)"
+            r = "Refrain/Hook candidate (recurring, high-energy)"
         elif i + 1 < n and stamm[i + 1] == lautester_wdh and aend > 2 and stamm[i] != lautester_wdh:
-            r = "Pre-Chorus/Build-up (steigert sich vor dem Refrain)"
+            r = "Pre-Chorus/Build-up (rises before the Refrain)"
         elif zaehl[stamm[i]] >= 2:
-            r = "Strophen-Kandidat (wiederkehrend)"
+            r = "Verse candidate (recurring)"
         elif e < med - 4 and 0 < i < n - 1:
-            r = "Breakdown/Bridge (ruhiger Kontrastteil)"
+            r = "Breakdown/Bridge (calmer contrasting part)"
         elif 0 < i < n - 1:
-            r = "Bridge/Zwischenteil (einmalig)"
+            r = "Bridge/Interlude (appears once)"
         else:
-            r = "eigenständiger Teil"
+            r = "standalone part"
         aehnl = None
         if n > 1:
             j = int(np.argmax([A[i, k] if k != i else -1 for k in range(n)]))
@@ -845,7 +847,7 @@ def strukturiere(segs, mess, A: np.ndarray) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- #
-# 6. SEGMENT-OBJEKTE BAUEN
+# 6. BUILDING THE SEGMENT OBJECTS
 # --------------------------------------------------------------------------- #
 def _bauen_dynamik(d: dict, song_db: float) -> dict:
     stufe = beschreibe_lautstaerke(d["rms_dbfs"])
@@ -873,26 +875,26 @@ def _bauen_frequenz(f: dict, song_f: dict) -> dict:
     auff = []
     a, aa = f["anteile"], f["anteile_a"]
     if a[0] > 0.12:
-        auff.append("tiefer Sub-Bass (z. B. 808 oder Synth-Bass) – im Club körperlich spürbar")
+        auff.append("deep sub-bass (e.g. 808 or synth bass) – physically felt in a club")
     if aa[2] > 0.20:
-        auff.append("viel Energie in den unteren Mitten – dicht, leicht mulmig")
+        auff.append("lots of energy in the low mids – dense, slightly muddy")
     if aa[4] > 0.30:
-        auff.append("ausgeprägte obere Mitten – bissig, aggressiv, durchsetzungsstark")
+        auff.append("pronounced upper mids – biting, aggressive, cuts through")
     if aa[6] > 0.15:
-        auff.append("viel Brillanz – glänzend, luftig, zischende Hi-Hats oder Becken")
+        auff.append("lots of brilliance – shiny, airy, hissing hi-hats or cymbals")
     if f["rolloff_hz"] < 2500:
-        auff.append("Höhen fehlen weitgehend – gedämpft, gefiltert oder Lo-Fi")
-    # Vergleich zum Song
+        auff.append("highs largely missing – muffled, filtered or lo-fi")
+    # Comparison with the song. build_report filters on "song average" and "rest of the song".
     dz = f["centroid_hz"] - song_f["centroid_hz"]
     if dz > 400:
-        auff.append(f"deutlich heller als der Song-Durchschnitt (+{dz:.0f} Hz)")
+        auff.append(f"much brighter than the song average (+{dz:.0f} Hz)")
     elif dz < -400:
-        auff.append(f"deutlich dunkler als der Song-Durchschnitt ({dz:.0f} Hz)")
+        auff.append(f"much darker than the song average ({dz:.0f} Hz)")
     db_diff = f["bass_hoehen_db"] - song_f["bass_hoehen_db"]
     if db_diff > 4:
-        auff.append("basslastiger als der Rest des Songs")
+        auff.append("more bass-heavy than the rest of the song")
     elif db_diff < -4:
-        auff.append("weniger Bass als der Rest des Songs (z. B. Filter, Breakdown)")
+        auff.append("less bass than the rest of the song (e.g. filter, breakdown)")
 
     hell = beschreibe_helligkeit(f["centroid_hz"])
     bh = beschreibe_bass_hoehen(f["bass_hoehen_db"])
@@ -927,28 +929,28 @@ def _bauen_rhythmus(r: dict, tempo_global: float) -> dict:
     if r["lokales_tempo"]:
         q = r["lokales_tempo"] / tempo_global
         if 0.45 < q < 0.55:
-            tempo_hinweis = "Half-Time-Feel – fühlt sich halb so schnell an"
+            tempo_hinweis = "half-time feel – feels half as fast"
         elif 1.8 < q < 2.2:
-            tempo_hinweis = "Double-Time-Feel – fühlt sich doppelt so schnell an"
+            tempo_hinweis = "double-time feel – feels twice as fast"
         elif abs(q - 1) > 0.06:
-            tempo_hinweis = f"Tempo weicht ab ({r['lokales_tempo']:.0f} statt {tempo_global:.0f} BPM)"
+            tempo_hinweis = f"tempo differs ({r['lokales_tempo']:.0f} instead of {tempo_global:.0f} BPM)"
         else:
-            tempo_hinweis = "entspricht dem Grundtempo"
+            tempo_hinweis = "matches the base tempo"
     elif r["anzahl_beats"] < 4:
-        tempo_hinweis = "kein Beat erkennbar (frei, ambient oder sehr kurz)"
+        tempo_hinweis = "no recognizable beat (free, ambient or very short)"
 
     tanz = _tanzbarkeit(r, tempo_global)
     dichte = beschreibe_dichte(r["onsets_pro_s"])
     puls = beschreibe_puls(r["pulsklarheit"])
-    synk = beschreibe_synkopierung(r["synkopierung"]) if r["synkopierung"] is not None else "nicht bestimmbar"
+    synk = beschreibe_synkopierung(r["synkopierung"]) if r["synkopierung"] is not None else "cannot be determined"
     perc = beschreibe_perkussivitaet(r["perkussiv_anteil"])
     stabil = None
     if r["beat_schwankung"] is not None:
         stabil = _stufe(r["beat_schwankung"], [
-            (0.03, "metronomisch exakt (programmiert/Clicktrack)"),
-            (0.08, "sehr stabil, live eingespielt oder leicht menschlich"),
-            (0.15, "leicht schwankend, lebendig"),
-            (np.inf, "frei/rubato oder Tempowechsel"),
+            (0.03, "metronomically exact (programmed/click track)"),
+            (0.08, "very stable, played live or slightly human"),
+            (0.15, "slightly fluctuating, lively"),
+            (np.inf, "free/rubato or tempo changes"),
         ])[0]
     return {
         "zusammenfassung": f"{dichte}; {puls}.",
@@ -970,23 +972,23 @@ def _bauen_harmonie(h: dict, tonart_global: dict) -> dict:
     t = h["tonart"]
     bew = beschreibe_harmonische_bewegung(h["wechsel_pro_takt"])
     klar = beschreibe_tonale_klarheit(h["entropie"])
-    spann = beschreibe_spannung(h["spannung"]) if h["spannung"] is not None else "nicht bestimmbar"
+    spann = beschreibe_spannung(h["spannung"]) if h["spannung"] is not None else "cannot be determined"
     if h["anteil_ohne_akkord"] > 0.6:
-        bew = ("kaum klare Akkorde erkennbar – Sprechgesang, Perkussion oder Geräusch "
-               "prägen den Abschnitt; " + bew)
+        bew = ("hardly any clear chords – spoken vocals, percussion or noise "
+               "shape the section; " + bew)
     modulation = None
-    if t.get("name") not in (None, "unbestimmt") and t["korrelation"] >= 0.55 \
+    if t.get("name") not in (None, "undetermined") and t["korrelation"] >= 0.55 \
             and t["name"] != tonart_global.get("name") and tonart_global.get("korrelation", 0) >= 0.45:
         if t["name"] == tonart_global.get("paralleltonart"):
-            modulation = f"Wechsel in die Paralleltonart {t['name']} – Farbwechsel bei gleichem Tonmaterial"
+            modulation = f"shift to the relative key {t['name']} – change of colour with the same tone material"
         else:
-            modulation = f"lokal in {t['name']} statt {tonart_global['name']} – Modulation oder Ausweichung"
-    if t.get("modus") == "Dur":
-        farbe = "Dur-Färbung: tendenziell hell, offen, zuversichtlich"
-    elif t.get("modus") == "Moll":
-        farbe = "Moll-Färbung: tendenziell dunkel, ernst, melancholisch oder spannungsvoll"
+            modulation = f"locally in {t['name']} instead of {tonart_global['name']} – modulation or brief detour"
+    if t.get("modus") == "major":
+        farbe = "Major colouring: tends to be bright, open, confident"
+    elif t.get("modus") == "minor":
+        farbe = "Minor colouring: tends to be dark, serious, melancholic or tense"
     else:
-        farbe = "Tongeschlecht unklar"
+        farbe = "Mode unclear"
     folge = [{"zeit": _mmss(z), "akkord": a} for a, z in zip(h["folge"], h["folge_zeiten"])]
     return {
         "zusammenfassung": f"{bew.split(' – ')[0]}; {farbe.split(':')[0]}.",
@@ -1021,7 +1023,7 @@ def _emotion_werte(dyn: dict, f: dict, r: dict, h: dict, tempo: float) -> tuple[
     modus = 0.0
     if t.get("modus"):
         sicher = _norm(t["korrelation"], 0.3, 0.8)
-        modus = (1 if t["modus"] == "Dur" else -1) * sicher
+        modus = (1 if t["modus"] == "major" else -1) * sicher
     spannung = h["spannung"] if h["spannung"] is not None else 0.3
     valenz = 0.5 + 0.22 * modus + 0.12 * (_norm(tempo, 70, 150) - 0.5) \
         + 0.10 * (_norm(f["centroid_hz"], 1000, 3800) - 0.5) - 0.25 * (spannung - 0.25) \
@@ -1033,43 +1035,47 @@ def _vergleich(vor: dict, jetzt: dict) -> str:
     teile = []
     de = jetzt["dyn"]["rms_dbfs"] - vor["dyn"]["rms_dbfs"]
     if de > 6:
-        teile.append(f"schlagartig lauter (+{de:.1f} dB) – wirkt wie ein Ausbruch/Drop")
+        teile.append(f"suddenly louder (+{de:.1f} dB) – feels like an outburst/drop")
     elif de > 2.5:
-        teile.append(f"lauter (+{de:.1f} dB)")
+        teile.append(f"louder (+{de:.1f} dB)")
     elif de < -6:
-        teile.append(f"deutlich leiser ({de:.1f} dB) – Rückzug oder Break")
+        teile.append(f"much quieter ({de:.1f} dB) – pull-back or break")
     elif de < -2.5:
-        teile.append(f"leiser ({de:.1f} dB)")
+        teile.append(f"quieter ({de:.1f} dB)")
     dc = jetzt["freq"]["centroid_hz"] - vor["freq"]["centroid_hz"]
     if dc > 350:
-        teile.append("heller/brillanter")
+        teile.append("brighter/more brilliant")
     elif dc < -350:
-        teile.append("dunkler/gedeckter")
+        teile.append("darker/more muffled")
     db = jetzt["freq"]["bass_hoehen_db"] - vor["freq"]["bass_hoehen_db"]
     if db > 4:
-        teile.append("mehr Bassgewicht")
+        teile.append("more bass weight")
     elif db < -4:
-        teile.append("weniger Bass (gefiltert/ausgedünnt)")
+        teile.append("less bass (filtered/thinned out)")
     dd = jetzt["rhy"]["onsets_pro_s"] - vor["rhy"]["onsets_pro_s"]
     if dd > 1.0:
-        teile.append("rhythmisch dichter")
+        teile.append("rhythmically denser")
     elif dd < -1.0:
-        teile.append("rhythmisch ruhiger")
+        teile.append("rhythmically calmer")
     dp = jetzt["rhy"]["perkussiv_anteil"] - vor["rhy"]["perkussiv_anteil"]
     if dp > 0.12:
-        teile.append("Drums treten stärker hervor")
+        teile.append("drums come further forward")
     elif dp < -0.12:
-        teile.append("Drums treten zurück")
+        teile.append("drums step back")
     dw = jetzt["har"]["wechsel_pro_takt"] - vor["har"]["wechsel_pro_takt"]
     if dw > 0.4:
-        teile.append("harmonisch bewegter")
+        teile.append("harmonically busier")
     elif dw < -0.4:
-        teile.append("harmonisch ruhiger")
+        teile.append("harmonically calmer")
     tv, tj = vor["har"]["tonart"].get("name"), jetzt["har"]["tonart"].get("name")
     if tv != tj and jetzt["har"]["tonart"].get("korrelation", 0) > 0.55 \
             and vor["har"]["tonart"].get("korrelation", 0) > 0.55:
-        teile.append(f"Tonartwechsel {tv} → {tj}")
-    return ", ".join(teile).capitalize() + "." if teile else "Kaum Veränderung – setzt das Vorherige fort."
+        teile.append(f"key change {tv} → {tj}")
+    if not teile:
+        return "Hardly any change – continues what came before."
+    # Only the first letter: str.capitalize() would turn "C major" into "c major" and "dB" into "db".
+    text = ", ".join(teile)
+    return text[0].upper() + text[1:] + "."
 
 
 def _segment_text(seg: dict) -> str:
@@ -1077,26 +1083,26 @@ def _segment_text(seg: dict) -> str:
     d, f = seg["dynamisches_level"], seg["frequenz_charakter"]
     r, h, e = seg["rhythmische_aktivitaet"], seg["harmonische_wirkung"], seg["emotionale_wirkung"]
     akk = " – ".join(a["akkord"] for a in h["akkordfolge_geschaetzt"][:8] if a["akkord"] != "N")
-    t = (f"{z['text']} (Teil {s['label']}, vermutlich {s['rolle_vermutet'].split(' (')[0]}): "
+    t = (f"{z['text']} (part {s['label']}, presumably {s['rolle_vermutet'].split(' (')[0]}): "
          f"{d['bezeichnung']} ({d['stufe']}) – {d['beschreibung']}, {d['relativ_zum_song']}; "
-         f"{d['verlauf_im_segment']}. Klang: {f['helligkeit']}, {f['bass_vs_hoehen'].split(' – ')[0]}. "
-         f"Rhythmus: {r['dichte']}, {r['puls']}, {r['perkussivitaet'].split(' – ')[0]}. "
-         f"Harmonik: {h['stabilitaet'].split(' – ')[0]}")
+         f"{d['verlauf_im_segment']}. Sound: {f['helligkeit']}, {f['bass_vs_hoehen'].split(' – ')[0]}. "
+         f"Rhythm: {r['dichte']}, {r['puls']}, {r['perkussivitaet'].split(' – ')[0]}. "
+         f"Harmony: {h['stabilitaet'].split(' – ')[0]}")
     if h["lokale_tonart"]["name"] and h["lokale_tonart"]["sicherheit"] != beschreibe_tonart_sicherheit(0):
-        t += f", um {h['lokale_tonart']['name']}"
+        t += f", around {h['lokale_tonart']['name']}"
     if akk:
-        t += f" (geschätzt: {akk})"
-    t += f". Wirkung: {e['stimmung']} – {e['assoziationen']}."
+        t += f" (estimated: {akk})"
+    t += f". Effect: {e['stimmung']} – {e['assoziationen']}."
     if seg.get("gesang_details", {}).get("vorhanden"):
-        t += f" Gesang: {seg['gesangs_charakter']}"
+        t += f" Vocals: {seg['gesangs_charakter']}"
     syn = seg.get("text_musik_synergie")
     if syn and syn.get("beschreibung"):
-        t += f" Text/Musik: {syn['beschreibung']}"
+        t += f" Lyrics/music: {syn['beschreibung']}"
     return t
 
 
 # --------------------------------------------------------------------------- #
-# 7. EREIGNISSE UND KURVEN
+# 7. EVENTS AND CURVES
 # --------------------------------------------------------------------------- #
 def _kurzzeit_lautheit(m: _Messungen, fenster_s: float) -> tuple[np.ndarray, np.ndarray]:
     n = max(1, int(round(fenster_s * m.sr / m.hop)))
@@ -1109,8 +1115,9 @@ def _kurzzeit_lautheit(m: _Messungen, fenster_s: float) -> tuple[np.ndarray, np.
 
 
 def finde_ereignisse(m: _Messungen) -> list[dict]:
+    # The "typ" values stay German: musik.py filters on them (schema 2 will rename them).
     ev = []
-    # Sprünge der 1-s-Lautheit (Drops, Breaks)
+    # Jumps in the 1 s loudness (drops, breaks)
     t, l = _kurzzeit_lautheit(m, 1.0)
     if len(l) > 4:
         vor = np.convolve(l, np.ones(2) / 2, mode="same")
@@ -1126,14 +1133,14 @@ def finde_ereignisse(m: _Messungen) -> list[dict]:
             zeit = t[i] - 0.5
             if sprung[i] > 0:
                 ev.append({"zeit": _mmss(zeit), "zeit_s": _r(zeit, 1), "typ": "Einsatz/Drop",
-                           "beschreibung": f"plötzlicher Energieanstieg um {sprung[i]:.1f} dB – Einsatz, Drop oder Refrainbeginn"})
+                           "beschreibung": f"sudden rise in energy of {sprung[i]:.1f} dB – entry, drop or start of a chorus"})
             else:
                 ev.append({"zeit": _mmss(zeit), "zeit_s": _r(zeit, 1), "typ": "Break/Rückzug",
-                           "beschreibung": f"abrupter Energieabfall um {abs(sprung[i]):.1f} dB – Break, Pause oder Ende eines Teils"})
+                           "beschreibung": f"abrupt fall in energy of {abs(sprung[i]):.1f} dB – break, pause or end of a part"})
             if len(genommen) >= 8:
                 break
         _ = vor
-    # Pausen/Stille (≥ 0,4 s unter -50 dBFS)
+    # Pauses/silence (≥ 0.4 s below -50 dBFS)
     still = m.rms_db < -50
     i, mind = 0, int(0.4 * m.sr / m.hop)
     while i < m.T:
@@ -1143,11 +1150,11 @@ def finde_ereignisse(m: _Messungen) -> list[dict]:
                 j += 1
             if j - i >= mind and i > 0 and j < m.T:
                 ev.append({"zeit": _mmss(m.times[i]), "zeit_s": _r(m.times[i], 1), "typ": "Stille",
-                           "beschreibung": f"Pause/Stille von {(j - i) * m.hop / m.sr:.1f} s – bewusster Spannungsmoment"})
+                           "beschreibung": f"pause/silence of {(j - i) * m.hop / m.sr:.1f} s – deliberate moment of suspense"})
             i = j
         else:
             i += 1
-    # Stärkste Akzente
+    # Strongest accents
     if len(m.onsets):
         st = m.onset_env[m.onsets]
         gewaehlt = []
@@ -1158,7 +1165,7 @@ def finde_ereignisse(m: _Messungen) -> list[dict]:
                 break
         for f in gewaehlt:
             ev.append({"zeit": _mmss(m.times[f]), "zeit_s": _r(m.times[f], 2), "typ": "Akzent",
-                       "beschreibung": "einer der drei stärksten Einzelanschläge des Songs"})
+                       "beschreibung": "one of the three strongest single hits of the song"})
     ev.sort(key=lambda e: e["zeit_s"])
     return ev
 
@@ -1185,7 +1192,7 @@ def berechne_kurven(m: _Messungen, schritt: float) -> dict:
         a = next((x["akkord"] for x in m.akkorde if x["start"] <= mitte < x["ende"]), "N")
         akk.append(a)
     return {"aufloesung_s": schritt,
-            "erklaerung": "Index i entspricht der Zeit i × aufloesung_s Sekunden.",
+            "erklaerung": "Index i corresponds to the time i × aufloesung_s seconds.",
             "lautheit_dbfs": laut, "helligkeit_hz": hell,
             "bassanteil_wahrgenommen_prozent": bass,
             "einsaetze_pro_sekunde": dichte, "perkussiv_anteil": perc,
@@ -1193,44 +1200,45 @@ def berechne_kurven(m: _Messungen, schritt: float) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 8. GESAMTBERICHT
+# 8. FULL REPORT
 # --------------------------------------------------------------------------- #
 GLOSSAR = {
-    "dBFS": "Dezibel relativ zum digitalen Maximum (0 dBFS). -10 ist laut, -40 leise. Digitaler Pegel, nicht Schalldruck im Raum.",
-    "RMS": "Effektivwert – mittlere Energie, entspricht grob der empfundenen Lautstärke.",
-    "Crest-Faktor": "Abstand Spitzenpegel zu Mittelwert. Klein = stark komprimiert/platt, groß = dynamisch.",
-    "A-Gewichtung": "Filter nach der menschlichen Hörkurve: tiefe und sehr hohe Frequenzen zählen weniger, 1–5 kHz voll.",
-    "Spektraler Schwerpunkt": "Mittlere Frequenz des Klangs – der wichtigste Messwert für empfundene Helligkeit.",
-    "Spektrale Flachheit": "0 = reine Töne, 1 = Rauschen.",
-    "Spektraler Kontrast": "Abstand zwischen Spitzen und Tälern im Spektrum – hoch = klar getrennte Klänge.",
-    "Onset": "Einsatzzeitpunkt eines neuen Klangs (Anschlag, Silbe, Drum-Hit).",
-    "Pulsklarheit": "Wie regelmäßig sich die Einsätze wiederholen (0–1).",
-    "Synkopierung": "Akzente zwischen den Schlägen statt auf ihnen – erzeugt Groove.",
-    "Chroma": "Energie der 12 Tonklassen unabhängig von der Oktave.",
-    "Tonklassen-Entropie": "0 = ein Ton dominiert, 1 = alle 12 Töne gleich stark (atonal/Geräusch).",
-    "Valenz/Erregung": "Emotionsmodell nach Russell: Valenz = negativ↔positiv, Erregung = ruhig↔aufgewühlt (je 0–1).",
-    "Labels A/B/A'": "Gleiche Buchstaben = ähnlicher Abschnitt (Wiederholung), Strich = Variante.",
-    "N (Akkord)": "Kein klarer Akkord erkennbar.",
+    "dBFS": "Decibels relative to the digital maximum (0 dBFS). -10 is loud, -40 quiet. Digital level, not sound pressure in the room.",
+    "RMS": "Root mean square – average energy, roughly matches perceived loudness.",
+    "Crest factor": "Distance from peak level to average. Small = heavily compressed/flat, large = dynamic.",
+    "A-weighting": "Filter following the human hearing curve: low and very high frequencies count less, 1–5 kHz fully.",
+    "Spectral centroid": "Mean frequency of the sound – the most important measure of perceived brightness.",
+    "Spectral flatness": "0 = pure tones, 1 = noise.",
+    "Spectral contrast": "Distance between peaks and valleys in the spectrum – high = clearly separated sounds.",
+    "Onset": "Moment at which a new sound starts (attack, syllable, drum hit).",
+    "Pulse clarity": "How regularly the onsets repeat (0–1).",
+    "Syncopation": "Accents between the beats instead of on them – creates groove.",
+    "Chroma": "Energy of the 12 pitch classes regardless of octave.",
+    "Pitch-class entropy": "0 = one tone dominates, 1 = all 12 tones equally strong (atonal/noise).",
+    "Valence/arousal": "Russell's emotion model: valence = negative↔positive, arousal = calm↔agitated (0–1 each).",
+    "Labels A/B/A'": "Same letter = similar section (repetition), prime = variant.",
+    "N (chord)": "No clear chord recognizable.",
 }
 
 METHODIK = [
-    "Audio wird als Mono mit fester Sample-Rate analysiert; Stereo-Breite und Raumwirkung fehlen daher.",
-    "Lautstärke ist der digitale Pegel (dBFS) – wie laut es beim Hören ist, hängt von der Wiedergabe ab.",
-    "Frequenz-Wahrnehmung nutzt die A-Gewichtung (Kurve gleicher Lautheit bei ca. 40 phon); bei lautem Hören wird Bass stärker empfunden.",
-    "Tonart nach Krumhansl-Schmuckler, Akkorde per Schablonenvergleich auf Beat-Ebene – Schätzungen mit typischen Verwechslungen (Paralleltonart, Quinte, Dur/Moll).",
-    "Tempo per Beat-Tracking; halbe/doppelte Tempi sind ein bekanntes Problem.",
-    "Segmentgrenzen aus Klangfarben- und Harmoniewechseln plus Lautheitssprüngen; Rollen (Refrain, Strophe …) sind Vermutungen.",
-    "Kein Liedtext, keine Instrumenten- oder Stimmerkennung, kein Genre-Klassifikator.",
-    "Emotionen sind Heuristiken aus Musikpsychologie-Faustregeln, keine gemessenen Gefühle.",
+    "Audio is analysed as mono at a fixed sample rate, so stereo width and spatial effect are missing.",
+    "Loudness is the digital level (dBFS) – how loud it sounds depends on the playback.",
+    "Frequency perception uses A-weighting (equal-loudness curve at about 40 phon); at high listening levels bass is felt more strongly.",
+    "Key by Krumhansl-Schmuckler, chords by template matching at beat level – estimates with typical confusions (relative key, fifth, major/minor).",
+    "Tempo by beat tracking; half/double tempo is a known problem.",
+    "Segment boundaries from timbre and harmony changes plus loudness jumps; roles (chorus, verse …) are guesses.",
+    "No lyrics, no instrument or voice recognition, no genre classifier.",
+    "Emotions are heuristics from music psychology rules of thumb, not measured feelings.",
 ]
 
 HINWEISE_LLM = (
-    "Diese Datei beschreibt ein Musikstück so, wie ein menschlicher Hörer es "
-    "wahrnehmen würde. Felder mit Worten sind Interpretationen nach festen Regeln; "
-    "'messwerte' enthalten die zugrunde liegenden Zahlen. 'zeitlicher_verlauf' "
-    "erzählt den Song chronologisch; 'kurven' liefert 1 Wert pro Sekunde für "
-    "feinere Fragen. Alles mit 'geschaetzt' oder 'vermutet' ist unsicher. "
-    "Beantworte Fragen zur Musik auf dieser Grundlage und kennzeichne Unsicherheiten."
+    "This file describes a piece of music the way a human listener would "
+    "perceive it. Fields with words are interpretations by fixed rules; "
+    "'messwerte' (measurements) contain the underlying numbers. 'zeitlicher_verlauf' "
+    "tells the song chronologically; 'kurven' gives 1 value per second for "
+    "finer questions. Everything marked 'geschaetzt' (estimated) or 'vermutet' "
+    "(presumed) is uncertain. Answer questions about the music on this basis and "
+    "point out uncertainties."
 )
 
 
@@ -1238,15 +1246,15 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
                  scfg: Optional[SemanticConfig] = None,
                  progress: ProgressFn = lambda p, m: None,
                  lyrics: Optional["vo.Lyrics"] = None) -> dict:
-    """Hauptfunktion: Features → vollständiger LLM-Bericht (dict)."""
+    """Main function: features → complete LLM report (dict)."""
     scfg = scfg or SemanticConfig()
-    progress(0.0, "Messe Klang, Lautheit, Rhythmus …")
+    progress(0.0, "Measuring sound, loudness, rhythm …")
     m = _Messungen(feats, cfg)
 
-    progress(0.35, "Segmentiere den Song …")
+    progress(0.35, "Segmenting the song …")
     segs, seg_info = segmentieren(m, scfg)
 
-    progress(0.42, "Analysiere Gesang (Tonhöhe, Präsenz) …")
+    progress(0.42, "Analysing vocals (pitch, presence) …")
     gk = vo.gesangs_kurven(m)
     if lyrics is not None and lyrics.leer:
         lyrics = None
@@ -1255,7 +1263,7 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
     hooks = vo.finde_hooks(lyrics) if lyrics else {}
     fr = m.sr / m.hop
 
-    progress(0.5, "Werte Segmente aus …")
+    progress(0.5, "Evaluating segments …")
     mess = []
     for t0, t1 in segs:
         sl = _frames(m, t0, t1)
@@ -1271,11 +1279,11 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
     g_har = _messe_harmonie(m, ganz, SemanticConfig(max_akkorde_pro_segment=10_000))
     tonart = g_har["tonart"]
 
-    progress(0.7, "Erkenne Struktur und Wiederholungen …")
+    progress(0.7, "Detecting structure and repetitions …")
     A = _segment_aehnlichkeit(m, segs, seg_info)
     rollen = strukturiere(segs, mess, A)
 
-    progress(0.8, "Übersetze in Sprache …")
+    progress(0.8, "Translating into language …")
     verlauf = []
     for i, ((t0, t1), d) in enumerate(zip(segs, mess)):
         val, err = _emotion_werte(d["dyn"], d["freq"], d["rhy"], d["har"], m.tempo)
@@ -1290,9 +1298,9 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
             "rhythmische_aktivitaet": _bauen_rhythmus(d["rhy"], m.tempo),
             "harmonische_wirkung": _bauen_harmonie(d["har"], tonart),
             "emotionale_wirkung": beschreibe_emotion(val, err),
-            "veraenderung_zum_vorherigen": _vergleich(mess[i - 1], d) if i else "Beginn des Stücks.",
+            "veraenderung_zum_vorherigen": _vergleich(mess[i - 1], d) if i else "Start of the piece.",
         }
-        # ---- Gesang, Lyrics, Synergie
+        # ---- Vocals, lyrics, synergy
         sl = _frames(m, t0, t1)
         zeilen = vo.zeilen_im_segment(lyrics, t0, t1)
         g = vo.messe_gesang(gk, sl, fr)
@@ -1310,15 +1318,15 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
         seg["beschreibung"] = _segment_text(seg)
         verlauf.append(seg)
 
-    # ---------- Gesamtwerte
+    # ---------- Overall values
     t_lra, l_lra = _kurzzeit_lautheit(m, 3.0)
     aktiv = l_lra[l_lra > -60]
     lra = float(np.percentile(aktiv, 95) - np.percentile(aktiv, 10)) if aktiv.size > 3 else 0.0
     gval, gerr = _emotion_werte(g_dyn, g_freq, g_rhy, g_har, m.tempo)
     seg_tempi = [d["rhy"]["lokales_tempo"] for d in mess if d["rhy"]["lokales_tempo"]]
-    tempo_stab = "stabil über den ganzen Song"
+    tempo_stab = "stable across the whole song"
     if seg_tempi and (max(seg_tempi) - min(seg_tempi)) > 0.08 * m.tempo:
-        tempo_stab = f"wechselnd ({min(seg_tempi):.0f}–{max(seg_tempi):.0f} BPM je Abschnitt)"
+        tempo_stab = f"changing ({min(seg_tempi):.0f}–{max(seg_tempi):.0f} BPM per section)"
 
     energie = np.array([d["dyn"]["rms_dbfs"] for d in mess])
     hoch, tief = int(np.argmax(energie)), int(np.argmin(energie))
@@ -1338,9 +1346,9 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
         "tempo": {**tempo, "beats_gesamt": int(len(m.beats)), "stabilitaet": tempo_stab},
         "tonart": {k: (_r(v, 3) if isinstance(v, float) else v) for k, v in tonart.items()
                    if k not in ("root_index",)},
-        "tongeschlecht_wirkung": ("Dur: tendenziell hell, offen, zuversichtlich" if tonart.get("modus") == "Dur"
-                                  else "Moll: tendenziell dunkel, ernst, melancholisch oder spannungsvoll"
-                                  if tonart.get("modus") == "Moll" else "unbestimmt"),
+        "tongeschlecht_wirkung": ("Major: tends to be bright, open, confident" if tonart.get("modus") == "major"
+                                  else "Minor: tends to be dark, serious, melancholic or tense"
+                                  if tonart.get("modus") == "minor" else "undetermined"),
         "gesamtdynamik": {
             "stufe": stufe["stufe"], "bezeichnung": stufe["name"], "beschreibung": stufe["bild"],
             "kompression": beschreibe_kompression(g_dyn["crest_db"]),
@@ -1354,7 +1362,7 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
         "harmonik": {
             "bewegung": beschreibe_harmonische_bewegung(g_har["wechsel_pro_takt"]),
             "tonalitaet": beschreibe_tonale_klarheit(g_har["entropie"]),
-            "spannung": beschreibe_spannung(g_har["spannung"]) if g_har["spannung"] is not None else "nicht bestimmbar",
+            "spannung": beschreibe_spannung(g_har["spannung"]) if g_har["spannung"] is not None else "cannot be determined",
             "akkordvorrat_geschaetzt": haeufig,
             "anzahl_verschiedener_akkorde": g_har["anzahl_akkorde"],
             "anteil_ohne_klaren_akkord": _r(g_har["anteil_ohne_akkord"]),
@@ -1369,8 +1377,8 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
         top_hooks = sorted(hooks.items(), key=lambda kv: -kv[1])[:3]
         metadaten["lyrics"] = {
             "quelle": lyrics.quelle, "format": lyrics.format,
-            "zeiten": "aus Datei" if lyrics.format in ("lrc", "srt", "text_mit_zeiten")
-                      else "automatisch über erkannte Gesangsstellen verteilt (ungenau)",
+            "zeiten": "from file" if lyrics.format in ("lrc", "srt", "text_mit_zeiten")
+                      else "spread automatically over the detected vocal passages (imprecise)",
             "zeilen": len(lyrics.zeilen), "woerter": alle["woerter"],
             "titel_laut_datei": lyrics.meta.get("ti"), "kuenstler_laut_datei": lyrics.meta.get("ar"),
             **_text_feld(alle),
@@ -1378,9 +1386,9 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
                                        "anzahl": v} for k, v in top_hooks],
         }
     else:
-        metadaten["lyrics"] = {"quelle": None, "hinweis": "Keine Lyrics geladen – Textfelder bleiben leer."}
+        metadaten["lyrics"] = {"quelle": None, "hinweis": "No lyrics loaded – text fields stay empty."}
     metadaten["klangcharakter"]["auffaelligkeiten"] = [
-        a for a in metadaten["klangcharakter"]["auffaelligkeiten"] if "Song-Durchschnitt" not in a and "Rest des Songs" not in a]
+        a for a in metadaten["klangcharakter"]["auffaelligkeiten"] if "song average" not in a and "rest of the song" not in a]
 
     struktur = {
         "formschema": form,
@@ -1396,9 +1404,9 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
         "aehnlichkeitsmatrix": [[_r(x) for x in zeile] for zeile in A],
     }
 
-    progress(0.9, "Ereignisse und Kurven …")
+    progress(0.9, "Events and curves …")
     bericht = {
-        "schema": {"name": "hoerbild-llm", "version": SCHEMA_VERSION, "sprache": "de"},
+        "schema": {"name": "hoerbild-llm", "version": SCHEMA_VERSION, "sprache": "en"},
         "hinweise_fuer_llm": HINWEISE_LLM,
         "metadaten": metadaten,
         "struktur": struktur,
@@ -1411,11 +1419,11 @@ def build_report(feats: pa.PerceptualFeatures, cfg: pa.FeatureConfig,
                           "semantik": asdict(scfg)},
     }
     bericht["zusammenfassung_fuer_llm"] = _zusammenfassung(bericht)
-    # Zusammenfassung nach vorn sortieren (liest sich besser)
+    # Move the summary to the front (reads better)
     reihenfolge = ["schema", "hinweise_fuer_llm", "zusammenfassung_fuer_llm", "metadaten",
                    "struktur", "zeitlicher_verlauf", "ereignisse", "kurven", "glossar",
                    "methodik", "konfiguration"]
-    progress(1.0, "Bericht fertig")
+    progress(1.0, "Report done")
     return {k: bericht[k] for k in reihenfolge}
 
 
@@ -1435,62 +1443,62 @@ def _text_feld(t: Optional[dict]) -> Optional[dict]:
 def _spannungsbogen(energie: np.ndarray, segs) -> str:
     n = len(energie)
     if n < 3:
-        return "zu kurz für einen Spannungsbogen"
+        return "too short for an energy arc"
     hoch = int(np.argmax(energie))
     lage = hoch / (n - 1)
     spann = energie.max() - energie.min()
     if spann < 3:
-        return ("gleichbleibendes Energieniveau ohne klaren Höhepunkt – "
-                "eher Loop, Groove oder Zustand als Erzählung")
+        return ("constant energy level without a clear climax – "
+                "more a loop, groove or state than a narrative")
     teile = []
     if lage < 0.25:
-        teile.append("Höhepunkt früh – der Song startet stark und lässt dann nach oder hält das Niveau")
+        teile.append("early climax – the song starts strong, then eases off or holds the level")
     elif lage > 0.75:
-        teile.append("Höhepunkt spät – lange Steigerung bis zum Finale")
+        teile.append("late climax – a long build towards the finale")
     else:
-        teile.append("Höhepunkt in der Mitte – klassischer Bogen aus Aufbau, Höhepunkt, Abklingen")
+        teile.append("climax in the middle – classic arc of build-up, climax, wind-down")
     wechsel = np.sum(np.abs(np.diff(energie)) > 3)
     if wechsel >= max(3, n // 2):
-        teile.append("häufiger Wechsel zwischen ruhigen und energiereichen Teilen (Strophe/Refrain-Kontrast)")
+        teile.append("frequent switching between calm and high-energy parts (verse/chorus contrast)")
     if energie[-1] < energie.max() - 6:
-        teile.append("klingt am Ende deutlich ab")
+        teile.append("winds down clearly at the end")
     elif energie[-1] >= energie.max() - 1.5:
-        teile.append("endet auf hohem Energieniveau")
-    return "; ".join(teile) + f" (Energiespanne {spann:.1f} dB)."
+        teile.append("ends on a high energy level")
+    return "; ".join(teile) + f" (energy range {spann:.1f} dB)."
 
 
 def _zusammenfassung(b: dict) -> str:
     md, st = b["metadaten"], b["struktur"]
     t, k, dyn = md["tempo"], md["tonart"], md["gesamtdynamik"]
     em, kl, rh, ha = md["emotionale_gesamtwirkung"], md["klangcharakter"], md["rhythmus"], md["harmonik"]
-    s = [f"Das Stück „{md['datei']}“ dauert {md['dauer']['text']} Minuten."]
-    s.append(f"Mit etwa {t['bpm']:.0f} BPM ist es {t['stufe']} ({t['italienisch']}) – {t['gefuehl']}.")
+    s = [f"The piece \"{md['datei']}\" lasts {md['dauer']['text']} minutes."]
+    s.append(f"At about {t['bpm']:.0f} BPM it is {t['stufe']} ({t['italienisch']}) – {t['gefuehl']}.")
     if t.get("alternative_wahrnehmung"):
         s.append(t["alternative_wahrnehmung"])
-    if k.get("name") and k["name"] != "unbestimmt":
-        s.append(f"Die Tonart ist {k['sicherheit']} {k['name']} ({k['international']}); "
+    if k.get("name") and k["name"] != "undetermined":
+        s.append(f"Key: {k['name']} (certainty: {k['sicherheit']}); "
                  f"{md['tongeschlecht_wirkung'].split(': ')[-1]}.")
-    s.append(f"Insgesamt {dyn['bezeichnung']} ({dyn['stufe']}): {dyn['beschreibung']}; {dyn['kompression']}. "
-             f"Laut-Leise: {dyn['laut_leise_kontraste']}.")
-    s.append(f"Klanglich {kl['helligkeit']}; {kl['bass_vs_hoehen']}. Textur: {kl['klangtextur']}.")
-    s.append(f"Rhythmisch {rh['dichte']}, {rh['puls']}; {rh['synkopierung']}; {rh['perkussivitaet']}. "
-             f"Tanzbarkeit: {rh['tanzbarkeit']['beschreibung']}.")
-    s.append(f"Harmonisch {ha['bewegung']}; {ha['tonalitaet']}.")
+    s.append(f"Overall {dyn['bezeichnung']} ({dyn['stufe']}): {dyn['beschreibung']}; {dyn['kompression']}. "
+             f"Loud-quiet: {dyn['laut_leise_kontraste']}.")
+    s.append(f"Sound: {kl['helligkeit']}; {kl['bass_vs_hoehen']}. Texture: {kl['klangtextur']}.")
+    s.append(f"Rhythm: {rh['dichte']}, {rh['puls']}; {rh['synkopierung']}; {rh['perkussivitaet']}. "
+             f"Danceability: {rh['tanzbarkeit']['beschreibung']}.")
+    s.append(f"Harmony: {ha['bewegung']}; {ha['tonalitaet']}.")
     if ha["akkordvorrat_geschaetzt"]:
-        s.append(f"Häufigste (geschätzte) Akkorde: {', '.join(ha['akkordvorrat_geschaetzt'])}.")
-    s.append(f"Form: {st['formschema']} ({st['anzahl_segmente']} Abschnitte). {st['spannungsbogen']} "
-             f"Höhepunkt bei {st['hoehepunkt']['zeit']}, ruhigster Teil bei {st['ruhigster_teil']['zeit']}.")
+        s.append(f"Most frequent (estimated) chords: {', '.join(ha['akkordvorrat_geschaetzt'])}.")
+    s.append(f"Form: {st['formschema']} ({st['anzahl_segmente']} sections). {st['spannungsbogen']} "
+             f"Climax at {st['hoehepunkt']['zeit']}, calmest part at {st['ruhigster_teil']['zeit']}.")
     ges = md.get("gesang", {})
     if ges.get("vorhanden"):
-        s.append(f"Gesang (Anteil ≈ {100 * (ges.get('gesangsanteil_im_song') or 0):.0f} %): {ges['gesangs_charakter']}")
+        s.append(f"Vocals (share ≈ {100 * (ges.get('gesangsanteil_im_song') or 0):.0f} %): {ges['gesangs_charakter']}")
     ly = md.get("lyrics", {})
     if ly.get("quelle"):
-        s.append(f"Lyrics ({ly['format']}, {ly['zeilen']} Zeilen): Themen {', '.join(ly.get('themen') or ['unklar'])}; "
-                 f"Wirkung {ly.get('wirkung')}; {ly.get('perspektive')}.")
-    s.append(f"Emotionale Gesamtwirkung (geschätzt): {em['stimmung']} – {em['assoziationen']}.")
+        s.append(f"Lyrics ({ly['format']}, {ly['zeilen']} lines): themes {', '.join(ly.get('themen') or ['unclear'])}; "
+                 f"effect {ly.get('wirkung')}; {ly.get('perspektive')}.")
+    s.append(f"Overall emotional effect (estimated): {em['stimmung']} – {em['assoziationen']}.")
     drops = [e for e in b["ereignisse"] if e["typ"] == "Einsatz/Drop"]
     if drops:
-        s.append("Markante Einsätze bei " + ", ".join(e["zeit"] for e in drops) + ".")
+        s.append("Striking entries at " + ", ".join(e["zeit"] for e in drops) + ".")
     return " ".join(s)
 
 
@@ -1498,7 +1506,7 @@ def _zusammenfassung(b: dict) -> str:
 # 9. EXPORT
 # --------------------------------------------------------------------------- #
 def to_json(bericht: dict, kompakt: bool = False) -> str:
-    """kompakt=True lässt Kurven und Ähnlichkeitsmatrix weg (spart Tokens)."""
+    """kompakt=True leaves out the curves and the similarity matrix (saves tokens)."""
     b = bericht
     if kompakt:
         b = json.loads(json.dumps(bericht))
@@ -1511,31 +1519,31 @@ def to_json(bericht: dict, kompakt: bool = False) -> str:
 
 
 def to_markdown(b: dict) -> str:
-    """Gut lesbarer Fließtext zum direkten Einfügen in einen Chat."""
+    """Readable prose for pasting straight into a chat."""
     md = b["metadaten"]
-    zeilen = [f"# Hörbild: {md['datei']}", "", "## Zusammenfassung", b["zusammenfassung_fuer_llm"], "",
-              "## Eckdaten",
-              f"- Dauer: {md['dauer']['text']}",
+    zeilen = [f"# Hörbild: {md['datei']}", "", "## Summary", b["zusammenfassung_fuer_llm"], "",
+              "## Key facts",
+              f"- Duration: {md['dauer']['text']}",
               f"- Tempo: {md['tempo']['bpm']} BPM – {md['tempo']['stufe']}, {md['tempo']['gefuehl']}",
-              f"- Tonart: {md['tonart'].get('name')} ({md['tonart'].get('sicherheit', '')})",
-              f"- Dynamik: {md['gesamtdynamik']['bezeichnung']} – {md['gesamtdynamik']['kompression']}",
-              f"- Klang: {md['klangcharakter']['zusammenfassung']}",
-              f"- Stimmung: {md['emotionale_gesamtwirkung']['stimmung']} – {md['emotionale_gesamtwirkung']['assoziationen']}",
+              f"- Key: {md['tonart'].get('name')} ({md['tonart'].get('sicherheit', '')})",
+              f"- Dynamics: {md['gesamtdynamik']['bezeichnung']} – {md['gesamtdynamik']['kompression']}",
+              f"- Sound: {md['klangcharakter']['zusammenfassung']}",
+              f"- Mood: {md['emotionale_gesamtwirkung']['stimmung']} – {md['emotionale_gesamtwirkung']['assoziationen']}",
               f"- Form: {b['struktur']['formschema']}", "",
-              "## Verlauf"]
+              "## Timeline"]
     for s in b["zeitlicher_verlauf"]:
-        zeilen.append(f"### {s['zeitspanne']['text']} · Teil {s['struktur']['label']} · "
+        zeilen.append(f"### {s['zeitspanne']['text']} · part {s['struktur']['label']} · "
                       f"{s['struktur']['rolle_vermutet']}")
         zeilen.append(s["beschreibung"])
         zeilen.append(f"*Lyrics:* {s['gesungene_lyrics']}")
-        zeilen.append(f"*Text/Musik:* {s['text_musik_synergie']['beschreibung']}")
-        zeilen.append(f"*Veränderung:* {s['veraenderung_zum_vorherigen']}")
+        zeilen.append(f"*Lyrics/music:* {s['text_musik_synergie']['beschreibung']}")
+        zeilen.append(f"*Change:* {s['veraenderung_zum_vorherigen']}")
         zeilen.append("")
     if b["ereignisse"]:
-        zeilen.append("## Ereignisse")
+        zeilen.append("## Events")
         zeilen += [f"- {e['zeit']} – {e['typ']}: {e['beschreibung']}" for e in b["ereignisse"]]
         zeilen.append("")
-    zeilen.append("## Grenzen der Analyse")
+    zeilen.append("## Limits of the analysis")
     zeilen += [f"- {x}" for x in b["methodik"]]
     return "\n".join(zeilen)
 
