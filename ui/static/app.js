@@ -2,7 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { file: null, since: 0, timer: null, shown: {}, run: null, busy: false };
+const state = { file: null, since: 0, timer: null, shown: {}, run: null, busy: false, opening: 0 };
 
 const STEPS = [
   [/^Lade Video/, "Downloading the video …"],
@@ -45,6 +45,70 @@ function size(b) {
   return `${Math.max(1, Math.round(b / 1e3))} kB`;
 }
 
+// ------------------------------------------------------------ key figures (from anker.json)
+
+const RHYTHM = { ruhig: "calm", mittel: "medium", schnell: "fast", "sehr schnell": "very fast" };
+const CAMERA = { stand: "still", schwenk: "pan", zoom: "zoom", wackeln: "shake" };
+
+// The camera state that covers the most time.
+function mainCamera(sections) {
+  const total = {};
+  for (const k of sections || []) total[k.art] = (total[k.art] || 0) + (k.ende - k.start);
+  const best = Object.keys(total).sort((a, b) => total[b] - total[a])[0];
+  return best && (CAMERA[best] || best);
+}
+
+function showStats(a) {
+  const video = (a && a.video) || {};
+  const ton = (a && a.ton) || {};
+  const rhythm = a && a.schnittrhythmus && a.schnittrhythmus.einschaetzung;
+  const onBeat = ton.schnitte_auf_beat && ton.schnitte_auf_beat.anteil;
+  const values = {
+    length: typeof video.dauer === "number" ? clock(video.dauer) : null,
+    cuts: a && a.schnitte ? a.schnitte.length : null,
+    rhythm: rhythm ? RHYTHM[rhythm] || rhythm : null,
+    bpm: typeof ton.tempo_bpm === "number" ? Math.round(ton.tempo_bpm) : null,
+    onbeat: typeof onBeat === "number" ? `${Math.round(onBeat * 100)} %` : null,
+    camera: a && a.bewegung ? mainCamera(a.bewegung.kamera) : null,
+  };
+  for (const [id, v] of Object.entries(values)) $(`st-${id}`).textContent = v === null || v === undefined ? "–" : v;
+}
+
+// ------------------------------------------------------------ views
+
+const TABS = ["overview", "strips", "report", "files"];
+
+function selectTab(name, focus) {
+  for (const t of TABS) {
+    const tab = $(`tab-${t}`);
+    const on = t === name;
+    tab.setAttribute("aria-selected", on);
+    tab.tabIndex = on ? 0 : -1;
+    $(`panel-${t}`).hidden = !on;
+    if (on && focus) tab.focus();
+  }
+}
+
+function updateEmpty() {
+  $("empty").hidden = !$("live").hidden || !$("result").hidden;
+}
+
+function markRun() {
+  for (const b of document.querySelectorAll("#runs .open")) {
+    b.setAttribute("aria-current", !!state.run && b.dataset.run === state.run.run);
+  }
+}
+
+function closeResult() {
+  state.opening += 1;
+  state.run = null;
+  $("result").hidden = true;
+  showStats(null);
+  markRun();
+  updateEmpty();
+  history.replaceState(null, "", "#");
+}
+
 // ------------------------------------------------------------ start
 
 function chooseFile(f) {
@@ -77,6 +141,7 @@ function upload(file) {
 
 async function start() {
   if (state.busy) return;
+  if ($("go").disabled) { say("Wait until the current analysis is finished.", true); return; }
   const url = $("url").value.trim();
   if (!url && !state.file) { say("Paste a link or choose a video file.", true); $("url").focus(); return; }
   if (url && !/^https?:\/\/\S+$/i.test(url)) { say("Only links that start with http:// or https:// work.", true); return; }
@@ -100,7 +165,7 @@ async function start() {
     $("log").textContent = "";
     $("fig-timeline").hidden = true;
     $("fig-overview").hidden = true;
-    $("result").hidden = true;
+    closeResult();
     state.watching = true;
     poll();
   } catch (e) {
@@ -137,8 +202,11 @@ async function poll() {
     return;
   }
   state.watching = true;
-  $("live").hidden = false;
-  $("start").hidden = true;
+  // While a run is active the live view appears, unless the reader has opened an earlier run.
+  if (!state.run) $("live").hidden = false;
+  $("progress").hidden = false;
+  $("bar").classList.toggle("still", !s.active);
+  updateEmpty();
   $("live-source").textContent = s.label || "";
   const log = $("log");
   if (s.lines.length) {
@@ -157,34 +225,46 @@ async function poll() {
   showPlate($("fig-overview"), $("img-overview"), s.run, "gesamtbild.png", files["gesamtbild.png"]);
   if (s.active) {
     $("cancel").hidden = false;
+    $("go").disabled = true;
     state.timer = setTimeout(poll, 700);
     return;
   }
   state.watching = false;
   $("cancel").hidden = true;
   $("go").disabled = false;
-  $("start").hidden = false;
   loadRuns();
   if (s.cancelled) {
     $("live-step").textContent = "Cancelled.";
   } else if (s.code === 0 && files["bericht.md"]) {
-    $("live").hidden = true;
+    $("progress").hidden = true;
     openRun(s.run, true);
   } else {
     const last = s.lines.length ? s.lines[s.lines.length - 1] : "";
     $("live-step").textContent = `Stopped with an error after ${clock(s.elapsed)}.`;
-    say(last || "The analysis stopped. See Output below.", true);
+    say(last || "The analysis stopped. See Output.", true);
+    if (state.run) closeResult();
+    $("live").hidden = false;
     log.parentElement.open = true;
+    updateEmpty();
   }
 }
 
 // ------------------------------------------------------------ result
 
 async function openRun(run, scroll) {
-  let d;
+  const ticket = ++state.opening;
+  let d, anchor = null;
   try { d = await api(`/api/runs/${encodeURIComponent(run)}`); } catch (e) { say(e.message, true); return; }
+  try { anchor = await api(fileUrl(d.run, "anker.json")); } catch (_) { /* figures stay empty */ }
+  if (ticket !== state.opening) return;  // a later choice wins
+  const other = !state.run || state.run.run !== d.run;
   state.run = d;
+  $("live").hidden = true;
   $("result").hidden = false;
+  updateEmpty();
+  showStats(anchor);
+  markRun();
+  if (other) { selectTab("overview"); $("copy-message").textContent = ""; }
   $("result-title").textContent = d.title || d.run;
   $("report-path").textContent = d.report_path || "No bericht.md in this folder yet.";
   $("copy").disabled = !d.report_path;
@@ -196,8 +276,10 @@ async function openRun(run, scroll) {
     fig.hidden = !stamp;
     if (stamp) fig.querySelector("img").src = fileUrl(d.run, name, stamp);
   }
+  $("overview-empty").hidden = !!(d.files["zeitachse.png"] || d.files["gesamtbild.png"]);
   // Server escapes all text before adding its few tags; see markdown_to_html in server.py.
   $("report").innerHTML = d.html || "";
+  $("report-empty").hidden = !!d.html;
   const pics = [];
   if (d.files["zeitscheibe.png"]) pics.push(["zeitscheibe.png", "Time slice", d.files["zeitscheibe.png"]]);
   for (const s of d.strips) pics.push([`streifen/${s}`, s.replace(/\.jpg$/i, "").replace(/_/g, " "), 0]);
@@ -218,9 +300,10 @@ async function openRun(run, scroll) {
     li.append(b);
     g.append(li);
   }
-  $("gallery-wrap").hidden = pics.length === 0;
+  $("strips-hint").hidden = pics.length === 0;
+  $("strips-empty").hidden = pics.length > 0;
   history.replaceState(null, "", `#run=${encodeURIComponent(d.run)}`);
-  if (scroll) $("result").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  if (scroll) $("main").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 function enlarge(src, label) {
@@ -242,7 +325,7 @@ async function copyPath() {
     try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
     t.remove();
   }
-  $("copy-message").textContent = ok ? "Copied. Paste it into Claude." : "Could not copy. Select the path below.";
+  $("copy-message").textContent = ok ? "Copied. Paste it into Claude." : "Could not copy. Select the path above.";
 }
 
 // ------------------------------------------------------------ history
@@ -256,30 +339,31 @@ async function loadRuns() {
   $("runs-empty").hidden = d.runs.length > 0;
   for (const r of d.runs) {
     const li = document.createElement("li");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "open";
+    open.dataset.run = r.run;
     const t = document.createElement("span");
     t.className = "title";
     t.textContent = r.title;
     const m = document.createElement("span");
     m.className = "meta";
-    const when = new Date(r.modified * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    m.textContent = `${when} · ${size(r.size)} · ${r.run}${r.running ? " · running" : ""}`;
-    const b = document.createElement("span");
-    b.className = "buttons";
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "quiet";
-    open.textContent = "Open";
+    const when = new Date(r.modified * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+    m.textContent = `${r.running ? "running · " : ""}${when} · ${size(r.size)}`;
+    open.title = `${r.title}\n${r.run}`;
+    open.append(t, m);
     open.addEventListener("click", () => openRun(r.run, true));
     const del = document.createElement("button");
     del.type = "button";
-    del.className = "quiet";
+    del.className = "delete";
     del.textContent = "Delete";
+    del.setAttribute("aria-label", `Delete ${r.title}`);
     del.disabled = r.running;
     del.addEventListener("click", () => askDelete(r));
-    b.append(open, del);
-    li.append(t, m, b);
+    li.append(open, del);
     ul.append(li);
   }
+  markRun();
 }
 
 function askDelete(r) {
@@ -290,7 +374,7 @@ function askDelete(r) {
     if (dlg.returnValue !== "delete") return;
     try {
       await api("/api/delete", { run: r.run });
-      if (state.run && state.run.run === r.run) { $("result").hidden = true; state.run = null; history.replaceState(null, "", "#"); }
+      if (state.run && state.run.run === r.run) closeResult();
     } catch (e) { say(e.message, true); }
     loadRuns();
   };
@@ -319,7 +403,7 @@ function setupDrop() {
     hide();
     const f = e.dataTransfer.files[0];
     if (!f) return;
-    if ($("start").hidden) { say("Wait until the current analysis is finished.", true); return; }
+    if ($("go").disabled) { say("Wait until the current analysis is finished.", true); return; }
     chooseFile(f);
     start();
   });
@@ -333,7 +417,20 @@ document.addEventListener("DOMContentLoaded", () => {
   $("url").addEventListener("input", () => { if ($("url").value) { chooseFile(null); $("file").value = ""; } });
   $("cancel").addEventListener("click", () => api("/api/cancel", {}).catch((e) => say(e.message, true)));
   $("copy").addEventListener("click", copyPath);
-  $("close-result").addEventListener("click", () => { $("result").hidden = true; state.run = null; history.replaceState(null, "", "#"); });
+  $("close-result").addEventListener("click", () => {
+    closeResult();
+    if (!$("progress").hidden) { $("live").hidden = false; updateEmpty(); }
+  });
+  for (const t of TABS) {
+    $(`tab-${t}`).addEventListener("click", () => selectTab(t));
+    $(`tab-${t}`).addEventListener("keydown", (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      selectTab(TABS[(TABS.indexOf(t) + step + TABS.length) % TABS.length], true);
+    });
+  }
+  selectTab("overview");
   $("viewer").addEventListener("click", (e) => { if (e.target === $("viewer")) $("viewer").close(); });
   setupDrop();
   loadRuns();

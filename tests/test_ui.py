@@ -179,6 +179,14 @@ with tempfile.TemporaryDirectory() as t:
         assert status == 200 and report.startswith(b"#"), status
         status, data = request(port, "GET", f"/files/{q}/zeitachse.png")
         assert status == 200 and data[:4] == b"\x89PNG"
+        # The key figures of the page come from anker.json.
+        status, data = request(port, "GET", f"/files/{q}/anker.json", headers={"Sec-Fetch-Site": "same-origin"})
+        assert status == 200, status
+        anchor = json.loads(data)
+        assert anchor["video"]["dauer"] > 0 and isinstance(anchor["schnitte"], list), anchor["video"]
+        assert anchor["schnittrhythmus"]["einschaetzung"] and anchor["bewegung"]["kamera"], anchor.keys()
+        assert "tempo_bpm" in anchor["ton"] and "anteil" in anchor["ton"]["schnitte_auf_beat"], anchor["ton"].keys()
+        assert request(port, "GET", f"/files/{q}/anker.json", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
         detail = json.loads(request(port, "GET", f"/api/runs/{q}")[1])
         assert detail["report_path"].endswith("bericht.md") and "<h1>" in detail["html"], detail.keys()
         assert detail["strips"], "no frame strips"

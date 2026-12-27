@@ -3,82 +3,88 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="dark">
 <title>video-sense</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="head">
-  <svg class="ornament" viewBox="0 0 600 420" aria-hidden="true" focusable="false">
-    <g fill="none" stroke="currentColor" stroke-linecap="round">
-      <path stroke-width="1.6" d="M598 30c-62 18-121 52-168 101-41 43-69 96-114 134-37 31-87 49-135 44"/>
-      <path stroke-width="1.1" d="M470 92c-6-28 4-55 27-71M470 92c22 3 46-6 61-25"/>
-      <path stroke-width="1.1" d="M404 160c-17-22-19-52-4-76M404 160c25-7 45-26 52-51"/>
-      <path stroke-width="1.1" d="M339 226c-24-9-40-33-41-59M339 226c19 13 46 15 67 3"/>
-      <path stroke-width="1" d="M262 280c-13 9-30 11-45 4m45-4c-4 15-15 27-30 31"/>
-      <path stroke-width=".8" d="M520 70c9 1 16 7 19 15m-129 59c8-2 17 1 22 8m-83 54c6-6 15-8 23-5"/>
-      <path stroke-width=".7" stroke-dasharray="1 7" d="M590 120c-70 10-128 46-170 98-34 42-71 80-128 96"/>
-    </g>
-    <g fill="currentColor">
-      <circle cx="497" cy="21" r="3"/><circle cx="531" cy="67" r="2.4"/><circle cx="400" cy="84" r="2.6"/>
-      <circle cx="298" cy="167" r="2.2"/><circle cx="217" cy="284" r="1.8"/>
-    </g>
-  </svg>
-  <p class="brand">video-sense</p>
-  <h1>Let it watch<br><span>the whole video.</span></h1>
-  <p class="lede">Cuts, motion, beat, music and speech, measured on your computer. Paste a link or drop a file anywhere on this page.</p>
-</header>
+<div class="app">
+<aside class="side" aria-label="New analysis and earlier runs">
+  <header>
+    <h1>video-sense</h1>
+    <p class="sub">Cuts, motion, beat, music and speech, measured on your computer.</p>
+  </header>
 
-<main id="main">
-  <section id="start" aria-labelledby="start-title">
-    <h2 id="start-title" class="visually-hidden">New analysis</h2>
-    <form id="form" novalidate>
-      <label for="url" class="field-label">Link</label>
-      <input id="url" name="url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
-             placeholder="https://www.tiktok.com/@…/video/…">
-      <p class="or">or a video file from this computer:
-        <input id="file" type="file" accept="video/*,.mkv,.webm,.mov,.m4v,.avi">
-        <label class="file-button" for="file">Choose file</label>
-        <span id="file-name" class="file-name"></span>
-      </p>
+  <form id="form" novalidate>
+    <h2 class="rule">Source</h2>
+    <label for="url" class="field-label">Link</label>
+    <input id="url" name="url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+           placeholder="https://www.tiktok.com/@…/video/…">
+    <div class="pick">
+      <input id="file" class="visually-hidden" type="file" accept="video/*,.mkv,.webm,.mov,.m4v,.avi">
+      <label class="button file-button" for="file">Choose file</label>
+      <span class="note">or drop it anywhere</span>
+    </div>
+    <p id="file-name" class="file-name"></p>
 
-      <fieldset class="options">
-        <legend>How deep</legend>
-        <label><input type="radio" name="mode" value="fast" checked> Fast <span class="hint">skips the search for hidden shapes</span></label>
-        <label><input type="radio" name="mode" value="thorough"> Thorough <span class="hint">also looks for shapes hidden in motion</span></label>
-      </fieldset>
-      <fieldset class="options">
-        <legend>Include</legend>
-        <label><input type="checkbox" id="speech" checked> Speech <span class="hint">transcript with word times</span></label>
-        <label><input type="checkbox" id="music" checked> Music <span class="hint">sections, key, picture against sound</span></label>
-      </fieldset>
+    <h2 class="rule">Settings</h2>
+    <fieldset class="segmented">
+      <legend class="visually-hidden">How deep</legend>
+      <label><input type="radio" name="mode" value="fast" checked><span>Fast</span></label>
+      <label><input type="radio" name="mode" value="thorough"><span>Thorough</span></label>
+    </fieldset>
+    <p class="note">Thorough also looks for shapes hidden in motion.</p>
+    <label class="check"><input type="checkbox" id="speech" checked> Speech <span class="note">transcript, word times</span></label>
+    <label class="check"><input type="checkbox" id="music" checked> Music <span class="note">sections, key, sync</span></label>
 
-      <div class="actions">
-        <button type="submit" id="go" class="primary">Analyse</button>
-        <p id="message" class="message" role="status" aria-live="polite"></p>
-      </div>
-      <div id="upload" class="upload" hidden>
-        <progress id="upload-bar" max="100" value="0"></progress>
-        <span id="upload-text">Uploading …</span>
-      </div>
-    </form>
+    <button type="submit" id="go" class="button primary">Analyse</button>
+    <p id="message" class="message" role="status" aria-live="polite"></p>
+    <div id="upload" class="upload" hidden>
+      <progress id="upload-bar" max="100" value="0"></progress>
+      <span id="upload-text" class="note">Uploading …</span>
+    </div>
+  </form>
+
+  <section id="progress" hidden aria-label="Progress">
+    <div class="bar" id="bar" aria-hidden="true"><i></i></div>
+    <p class="live-line"><span id="live-step" role="status">Starting …</span> <span id="live-time" class="num"></span></p>
+    <p class="note wrap" id="live-source"></p>
+    <button type="button" id="cancel" class="button">Cancel</button>
   </section>
 
-  <section id="live" hidden aria-labelledby="live-title">
+  <section class="history" aria-labelledby="history-title">
+    <h2 id="history-title" class="rule">Earlier runs</h2>
+    <ul id="runs" class="runs"></ul>
+    <p id="runs-empty" class="note" hidden>No runs yet.</p>
+    <p id="history-root" class="path"></p>
+  </section>
+</aside>
+
+<main id="main">
+  <dl class="stats" aria-label="Key figures of the selected run">
+    <div><dt>Length</dt><dd id="st-length">–</dd></div>
+    <div><dt>Cuts</dt><dd id="st-cuts">–</dd></div>
+    <div><dt>Rhythm</dt><dd id="st-rhythm">–</dd></div>
+    <div><dt>BPM</dt><dd id="st-bpm">–</dd></div>
+    <div><dt>Cuts on beat</dt><dd id="st-onbeat">–</dd></div>
+    <div><dt>Camera</dt><dd id="st-camera">–</dd></div>
+  </dl>
+
+  <p id="empty" class="empty">Paste a link or choose a video, then press Analyse. Or pick an earlier run.</p>
+
+  <section id="live" class="view" hidden aria-labelledby="live-title">
     <h2 id="live-title">Measuring</h2>
-    <p class="live-line"><span id="live-step">Starting …</span> <span id="live-time" class="time"></span></p>
-    <p class="live-source" id="live-source"></p>
-    <button type="button" id="cancel" class="quiet">Cancel</button>
     <figure id="fig-timeline" class="plate" hidden>
-      <img id="img-timeline" alt="Timeline of the video: scenes, motion and sound">
       <figcaption>Timeline</figcaption>
+      <img id="img-timeline" alt="Timeline of the video: scenes, motion and sound">
     </figure>
     <figure id="fig-overview" class="plate" hidden>
-      <img id="img-overview" alt="Overview picture of the whole video">
       <figcaption>Whole video at a glance</figcaption>
+      <img id="img-overview" alt="Overview picture of the whole video">
     </figure>
     <details class="log">
       <summary>Output</summary>
@@ -86,54 +92,65 @@
     </details>
   </section>
 
-  <section id="result" hidden aria-labelledby="result-title">
-    <p class="kicker">Report</p>
-    <h2 id="result-title"></h2>
-    <div class="result-actions">
-      <button type="button" id="copy" class="primary">Copy for Claude</button>
-      <a id="raw" class="quiet" href="#" target="_blank" rel="noopener">Open bericht.md</a>
-      <button type="button" id="close-result" class="quiet">Close</button>
+  <section id="result" class="view" hidden aria-labelledby="result-title">
+    <div class="result-head">
+      <h2 id="result-title"></h2>
+      <button type="button" id="close-result" class="button">Close</button>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Result">
+      <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview">Overview</button>
+      <button type="button" role="tab" id="tab-strips" aria-controls="panel-strips">Strips</button>
+      <button type="button" role="tab" id="tab-report" aria-controls="panel-report">Report</button>
+      <button type="button" role="tab" id="tab-files" aria-controls="panel-files">Files</button>
+    </div>
+
+    <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+      <figure id="res-overview" class="plate" hidden>
+        <figcaption>Whole video at a glance</figcaption>
+        <img alt="Overview picture of the whole video">
+      </figure>
+      <figure id="res-timeline" class="plate" hidden>
+        <figcaption>Timeline</figcaption>
+        <img alt="Timeline of the video: scenes, motion and sound">
+      </figure>
+      <p id="overview-empty" class="empty" hidden>This run has no overview pictures.</p>
+    </div>
+    <div role="tabpanel" id="panel-strips" aria-labelledby="tab-strips">
+      <p id="strips-hint" class="note">Time slice and one strip per scene. Select a picture to enlarge it.</p>
+      <ul id="gallery" class="gallery"></ul>
+      <p id="strips-empty" class="empty" hidden>This run has no frame strips.</p>
+    </div>
+    <div role="tabpanel" id="panel-report" aria-labelledby="tab-report">
+      <article id="report" class="report"></article>
+      <p id="report-empty" class="empty" hidden>No bericht.md in this folder yet.</p>
+    </div>
+    <div role="tabpanel" id="panel-files" aria-labelledby="tab-files">
+      <p class="field-label">Report file</p>
+      <p class="path box" id="report-path"></p>
+      <div class="actions">
+        <button type="button" id="copy" class="button primary">Copy for Claude</button>
+        <a id="raw" class="button" href="#" target="_blank" rel="noopener">Open bericht.md</a>
+      </div>
       <p id="copy-message" class="message" role="status" aria-live="polite"></p>
     </div>
-    <p class="path" id="report-path"></p>
-    <figure id="res-timeline" class="plate" hidden>
-      <img alt="Timeline of the video: scenes, motion and sound">
-      <figcaption>Timeline</figcaption>
-    </figure>
-    <figure id="res-overview" class="plate" hidden>
-      <img alt="Overview picture of the whole video">
-      <figcaption>Whole video at a glance</figcaption>
-    </figure>
-    <article id="report" class="report"></article>
-    <div id="gallery-wrap" hidden>
-      <h3>Pictures</h3>
-      <p class="hint">Time slice and one strip per scene. Select a picture to enlarge it.</p>
-      <ul id="gallery" class="gallery"></ul>
-    </div>
-  </section>
-
-  <section id="history" aria-labelledby="history-title">
-    <h2 id="history-title">Earlier runs</h2>
-    <p id="history-root" class="path"></p>
-    <ul id="runs" class="runs"></ul>
-    <p id="runs-empty" class="empty" hidden>Nothing here yet. Your first report will appear in this list.</p>
   </section>
 </main>
+</div>
 
 <div id="drop" class="drop" hidden aria-hidden="true"><p>Let go to analyse</p></div>
 
 <dialog id="viewer" aria-label="Picture">
-  <form method="dialog"><button class="quiet close" aria-label="Close picture">Close</button></form>
+  <form method="dialog"><button class="button close" aria-label="Close picture">Close</button></form>
   <img id="viewer-img" alt="">
-  <p id="viewer-caption" class="hint"></p>
+  <p id="viewer-caption" class="note"></p>
 </dialog>
 
 <dialog id="confirm" aria-labelledby="confirm-title">
   <h2 id="confirm-title">Delete this run?</h2>
   <p id="confirm-text"></p>
-  <form method="dialog" class="dialog-actions">
-    <button value="cancel" class="quiet">Keep it</button>
-    <button value="delete" class="primary danger" id="confirm-yes">Delete</button>
+  <form method="dialog" class="actions">
+    <button value="cancel" class="button">Keep it</button>
+    <button value="delete" class="button danger" id="confirm-yes">Delete</button>
   </form>
 </dialog>
 </body>
