@@ -48,7 +48,7 @@ function size(b) {
 // ------------------------------------------------------------ key figures (from anker.json)
 
 const RHYTHM = { ruhig: "calm", mittel: "medium", schnell: "fast", "sehr schnell": "very fast" };
-const CAMERA = { stand: "still", schwenk: "pan", zoom: "zoom", wackeln: "shake" };
+const CAMERA = { stand: "still", schwenk: "pan", zoom: "zoom", wackeln: "shake", drehung: "rotating", uncertain: "unclear" };
 
 // The camera state that covers the most time.
 function mainCamera(sections) {
