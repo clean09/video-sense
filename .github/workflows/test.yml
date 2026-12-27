@@ -61,6 +61,8 @@ jobs:
           python tests/test_zeit.py
           python tests/test_aufraeumen.py
           python tests/test_export.py
+          python tests/test_motion.py
+          python tests/test_ui.py
           python tests/test_gesamtbild.py
           python tests/test_bewegungsbild.py
           python tests/test_wechselbild.py

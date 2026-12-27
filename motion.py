@@ -713,6 +713,9 @@ def report(result):
 
 
 def main(argv):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):      # file names the console encoding cannot show must not stop us
+            stream.reconfigure(errors="backslashreplace")
     if len(argv) != 3 or argv[1].startswith("--"):
         print("Usage: python motion.py <video> <outdir>", file=sys.stderr)
         return 2
