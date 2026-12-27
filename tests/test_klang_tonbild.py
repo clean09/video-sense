@@ -35,29 +35,29 @@ def main():
     # frequency, so the spectral centroid sits there and the bass share
     # (energy below 150 Hz) is ~1 below that line and ~0 above it.
     tief = klang.messwerte(sinus(80), SR)
-    pruefe("80 Hz sine: dunkel", tief["helligkeit"] == "dunkel", str(tief))
+    pruefe("80 Hz sine: dark", tief["helligkeit"] == "dark", str(tief))
     pruefe("80 Hz sine: centroid near 80 Hz", abs(tief["helligkeit_hz"] - 80) <= 50,
            str(tief["helligkeit_hz"]))
     pruefe("80 Hz sine: bass_anteil about 1.0", tief["bass_anteil"] >= 0.95,
            str(tief["bass_anteil"]))
 
     hoch = klang.messwerte(sinus(5000), SR)
-    pruefe("5000 Hz sine: hell", hoch["helligkeit"] == "hell", str(hoch))
+    pruefe("5000 Hz sine: bright", hoch["helligkeit"] == "bright", str(hoch))
     pruefe("5000 Hz sine: centroid near 5000 Hz", abs(hoch["helligkeit_hz"] - 5000) <= 250,
            str(hoch["helligkeit_hz"]))
     pruefe("5000 Hz sine: bass_anteil about 0.0", hoch["bass_anteil"] <= 0.05,
            str(hoch["bass_anteil"]))
 
-    # Between the two brightness thresholds (1800 and 3200 Hz): mittel, no bass.
+    # Between the two brightness thresholds (1800 and 3200 Hz): medium, no bass.
     mitte = klang.messwerte(sinus(2500), SR)
-    pruefe("2500 Hz sine: mittel", mitte["helligkeit"] == "mittel", str(mitte))
+    pruefe("2500 Hz sine: medium", mitte["helligkeit"] == "medium", str(mitte))
     pruefe("2500 Hz sine: bass_anteil about 0.0", mitte["bass_anteil"] <= 0.05,
            str(mitte["bass_anteil"]))
 
     # A steady sine is harmonic, not percussive, and has no dynamics.
     pruefe("steady sine: perkussiv_anteil low", tief["perkussiv_anteil"] < 0.1,
            str(tief["perkussiv_anteil"]))
-    pruefe("steady sine: dynamik gleichmaessig", tief["dynamik"] == "gleichmaessig"
+    pruefe("steady sine: dynamik steady", tief["dynamik"] == "steady"
            and tief["dynamik_db"] < 6, str(tief["dynamik_db"]))
 
     # Event density is only reported when a count is passed in.

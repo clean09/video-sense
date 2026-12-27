@@ -1,9 +1,9 @@
-"""Satz-Paare fuer den Modus "Satz gegen Satz" im A-oder-B-Programm.
+"""Sentence pairs for the "sentence vs. sentence" mode of the A-or-B program.
 
-  python saetze.py erzeugen       -> ab/saetze.json  (zwei Beschreibungen pro Clip, vom lokalen Videomodell)
-  python saetze.py uebernehmen    -> profil/beispiele.json  (die vom Nutzer gewaehlten Saetze)
+  python saetze.py generate    -> ab/saetze.json  (two descriptions per clip, from the local video model)
+  python saetze.py adopt       -> profil/beispiele.json  (the sentences the user chose)
 
-Die gewaehlten Saetze liest der Erlebnisstrom (strom.py) als Vorbild dafuer, wie der Nutzer ein Video erlebt.
+The experience stream (strom.py) reads the chosen sentences as examples of how the user experiences a video.
 """
 import json
 import random
@@ -14,11 +14,11 @@ from pathlib import Path
 PROJEKT = Path(__file__).resolve().parent
 AB = PROJEKT / "ab"
 
-# Drei Blickwinkel; pro Clip werden zwei davon gegeneinander gestellt.
+# Three angles; for each clip two of them are put against each other.
 WINKEL = {
-    "tempo": "wie sich Tempo und Rhythmus anfuehlen (Druck, Zug, Ruhe, Stocken)",
-    "stimmung": "welche Stimmung der Moment hat (ein Gefuehl, keine Aufzaehlung)",
-    "bild": "woran der Moment erinnert (ein Vergleich aus dem Alltag oder ein inneres Bild)",
+    "tempo": "how tempo and rhythm feel (pressure, pull, calm, stalling)",
+    "stimmung": "what mood the moment has (one feeling, not a list)",
+    "bild": "what the moment reminds you of (an everyday comparison or a mental image)",
 }
 
 
@@ -47,10 +47,10 @@ def erzeugen():
         md = ov_genai.VideoMetadata()
         md.fps = len(frames) / dauer
         md.frames_indices = list(range(len(frames)))
-        prompt = ("Du siehst einen kurzen Clip aus einem Design-Video. Schreibe drei verschiedene Saetze auf Deutsch, "
-                  "jeder hoechstens 16 Woerter, konkret und ohne Floskeln. Jeder Satz beschreibt denselben Clip aus einem anderen Blickwinkel:\n"
+        prompt = ("You are watching a short clip from a design video. Write three different sentences in English, "
+                  "each at most 16 words, concrete and without stock phrases. Each sentence describes the same clip from a different angle:\n"
                   + "\n".join(f"{k.upper()}: {v}" for k, v in WINKEL.items())
-                  + "\nAntworte genau in diesem Format mit den drei Zeilen TEMPO:, STIMMUNG:, BILD:.")
+                  + "\nAnswer exactly in this format with the three lines TEMPO:, STIMMUNG:, BILD:.")
         roh = pipe.generate(prompt, videos=[ov.Tensor(frames)], videos_metadata=[md], max_new_tokens=160,
                             do_sample=True, temperature=0.7, top_p=0.9).texts[0]
         saetze = {}
@@ -59,13 +59,13 @@ def erzeugen():
             if m:
                 saetze[k] = m.group(1).strip(" *\"")
         if len(saetze) < 2:
-            print(f"uebersprungen (Antwort unbrauchbar): {c['id']}")
+            print(f"skipped (unusable answer): {c['id']}")
             continue
         x, y = rnd.sample(sorted(saetze), 2)
         fertig.append({"clip": c["id"], "a": saetze[x], "b": saetze[y], "quelle_a": f"modell:{x}", "quelle_b": f"modell:{y}"})
         ziel.write_text(json.dumps(fertig, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"{c['id']}: {x} gegen {y}")
-    print(f"{len(fertig)} Satz-Paare in {ziel}")
+        print(f"{c['id']}: {x} vs. {y}")
+    print(f"{len(fertig)} sentence pairs in {ziel}")
 
 
 def uebernehmen():
@@ -91,14 +91,14 @@ def uebernehmen():
             gewaehlt.append(text)
     (PROJEKT / "profil").mkdir(exist_ok=True)
     (PROJEKT / "profil" / "beispiele.json").write_text(json.dumps(gewaehlt, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"{len(gewaehlt)} gewaehlte Saetze nach profil/beispiele.json uebernommen")
+    print(f"{len(gewaehlt)} chosen sentences written to profil/beispiele.json")
 
 
 if __name__ == "__main__":
     befehl = sys.argv[1] if len(sys.argv) > 1 else ""
-    if befehl == "erzeugen":
+    if befehl in ("generate", "erzeugen"):   # German names stay as hidden aliases
         erzeugen()
-    elif befehl == "uebernehmen":
+    elif befehl in ("adopt", "uebernehmen"):
         uebernehmen()
     else:
         sys.exit(__doc__)

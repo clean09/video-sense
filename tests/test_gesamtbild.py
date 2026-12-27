@@ -1,4 +1,4 @@
-"""gesamtbild.py: beide Bilder entstehen, auch in Ordnern mit Umlauten.  Aufruf: python tests/test_gesamtbild.py"""
+"""gesamtbild.py: both images are created, also in folders with umlauts.  Usage: python tests/test_gesamtbild.py"""
 import sys
 import tempfile
 from pathlib import Path
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as t:
         r = gesamtbild(video, str(ordner), [1.0])
         assert r["bilder"] >= 19, r
         for datei in ("gesamtbild.png", "zeitscheibe.png"):
-            assert (ordner / datei).is_file(), f"{name}/{datei} fehlt"
+            assert (ordner / datei).is_file(), f"{name}/{datei} is missing"
             assert lese_bild(ordner / datei) is not None
 
     # Without a frame count, OpenCV can report a successful seek but stay at frame 0.
@@ -75,4 +75,4 @@ with tempfile.TemporaryDirectory() as t:
     assert "1:00.0" in etiketten, etiketten[-4:]
     assert not any(text.endswith(":60.0") for text in etiketten)
 
-print("gesamtbild: alles in Ordnung")
+print("gesamtbild: all good")

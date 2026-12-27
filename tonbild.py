@@ -42,10 +42,10 @@ STUMM_SCHWELLE = 0.003      # largest magnitude in the signal below this: practi
 # ---------------------------------------------------------------- Assessment thresholds
 # Fixed BEFORE evaluation on user decisions, not changed afterwards.
 # d = treffer_anteil - zufall_anteil (distance from random in percentage points)
-#   "eng":    treffer_anteil >= 0.60 and d >= 0.25 and (z >= 3 or d >= 0.40)
-#   "locker": treffer_anteil >= 0.40 and d >= 0.10 and z >= 2.0   (synthetically independent + dense gives z about 1.6)
-#   else:     "kaum"
-#   fewer than 6 picture events (or no sound events): "zu wenig Ereignisse"
+#   "eng" (tight):    treffer_anteil >= 0.60 and d >= 0.25 and (z >= 3 or d >= 0.40)
+#   "locker" (loose): treffer_anteil >= 0.40 and d >= 0.10 and z >= 2.0   (synthetically independent + dense gives z about 1.6)
+#   else:             "kaum" (hardly)
+#   fewer than 6 picture events (or no sound events): "zu wenig Ereignisse" (too few events)
 # Rationale for "d >= 0.40" as an alternative to z: strictly periodic patterns (beat on beat) can
 # take only a few different phases through cyclic shifting; z stays small there, although
 # the distance from random is large. The distance alone is never enough without a minimum hit rate.
@@ -54,8 +54,8 @@ LOCKER = {"anteil": 0.40, "d": 0.10, "z": 2.0}
 
 
 def schwellen_text():
-    return ("eng: Treffer >= 60 %, mind. 25 Punkte ueber Zufall und (z >= 3 oder 40 Punkte ueber Zufall); "
-            "locker: Treffer >= 40 %, mind. 10 Punkte ueber Zufall und z >= 2; sonst kaum")
+    return ("eng (tight): hits >= 60 %, at least 25 points above chance and (z >= 3 or 40 points above chance); "
+            "locker (loose): hits >= 40 %, at least 10 points above chance and z >= 2; otherwise kaum (hardly)")
 
 
 # ---------------------------------------------------------------- Picture events

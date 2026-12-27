@@ -1,12 +1,12 @@
-"""Das ganze Video auf einen Blick: in gleich kleine Abschnitte geteilt und nebeneinandergelegt.
+"""The whole video at a glance: split into equally small sections and laid side by side.
 
-Schreibt zwei Bilder:
-  gesamtbild.png   Raster aus Einzelbildern in festem Zeitabstand ueber das ganze Video, mit Zeitstempel;
-                   ein roter Rand links markiert das erste Bild nach einem Schnitt.
-  zeitscheibe.png  aus jedem Bild die mittlere Spalte, alle nebeneinander (links = Anfang, rechts = Ende).
-                   Zeigt Farbe, Schnitte (harte Kanten) und Bewegung (schraege Streifen) des ganzen Videos in einem Bild.
+Writes two images:
+  gesamtbild.png   grid of frames at a fixed interval across the whole video, with timestamps;
+                   a red edge on the left marks the first frame after a cut.
+  zeitscheibe.png  the middle column of every frame, all side by side (left = start, right = end).
+                   Shows colour, cuts (hard edges) and motion (slanted stripes) of the whole video in one image.
 
-Aufruf:  python gesamtbild.py <video> <ausgabeordner> [--kacheln N]
+Usage:  python gesamtbild.py <video> <output-folder> [--tiles N]
 """
 import json
 import os
@@ -23,7 +23,7 @@ SCHRITTE_S = [0.1, 0.2, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 60]
 
 
 def _schritt(dauer, kacheln):
-    """Kleinster runder Zeitabstand, bei dem hoechstens `kacheln` Bilder entstehen."""
+    """Smallest round interval that yields at most `kacheln` frames."""
     for s in SCHRITTE_S:
         if dauer / s <= kacheln:
             return s
@@ -49,7 +49,7 @@ def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_brei
     k = 0
     i_ziel = 0
     while True:
-        ok, bild = cap.read()          # fortlaufend lesen: genauer und schneller als Springen
+        ok, bild = cap.read()          # read sequentially: more accurate and faster than seeking
         if not ok:
             break
         t = k / fps
@@ -65,7 +65,7 @@ def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_brei
     if not bilder:
         return None
 
-    # Raster
+    # grid
     hk = bilder[0].shape[0]
     zeilen = []
     neu_szene = set()
@@ -87,13 +87,13 @@ def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_brei
         zeilen.append(leer)
     raster = np.vstack([np.hstack(zeilen[r:r + spalten]) for r in range(0, len(zeilen), spalten)])
     kopf = np.full((36, raster.shape[1], 3), 20, np.uint8)
-    cv2.putText(kopf, f"{os.path.basename(str(video))}  {dauer:.1f} s  |  ein Bild alle {schritt:g} s  |  "
-                f"{len(bilder)} Bilder  |  roter Rand = erstes Bild nach einem Schnitt",
+    cv2.putText(kopf, f"{os.path.basename(str(video))}  {dauer:.1f} s  |  one frame every {schritt:g} s  |  "
+                f"{len(bilder)} frames  |  red edge = first frame after a cut",
                 (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (235, 235, 235), 1, cv2.LINE_AA)
     pfad_raster = os.path.join(ordner, "gesamtbild.png")
     schreibe_bild(pfad_raster, np.vstack([kopf, raster]))
 
-    # Zeitscheibe: auf hoechstens 2400 px Breite bringen, Schnitte als rote Striche oben
+    # time slice: bring to at most 2400 px width, cuts as red marks on top
     scheibe = np.hstack(spalten_scheibe)
     breite = min(2400, max(600, scheibe.shape[1]))
     scheibe = cv2.resize(scheibe, (breite, scheibe_hoehe), interpolation=cv2.INTER_AREA)
@@ -116,7 +116,8 @@ if __name__ == "__main__":
     if len(a) < 2:
         print(__doc__)
         sys.exit(1)
-    kach = int(a[a.index("--kacheln") + 1]) if "--kacheln" in a else 80
+    schalter = next((s for s in ("--tiles", "--kacheln") if s in a), None)   # --kacheln: hidden alias
+    kach = int(a[a.index(schalter) + 1]) if schalter else 80
     anker_datei = os.path.join(a[1], "anker.json")
     sch = []
     if os.path.exists(anker_datei):

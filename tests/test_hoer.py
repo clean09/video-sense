@@ -40,13 +40,13 @@ class GehoertFehlerTest(unittest.TestCase):
         self.assertEqual(ergebnis, (None, None))
         self.assertIn("does-not-exist", meldung)
         self.assertIn("ollama pull does-not-exist", meldung)
-        self.assertNotIn("nicht erreichbar", meldung)
+        self.assertNotIn("not reachable", meldung)
 
     def test_connection_error_message_is_unchanged(self):
         fehler = urllib.error.URLError("Connection refused")
         ergebnis, meldung = self.rufe_auf(fehler)
         self.assertEqual(ergebnis, (None, None))
-        self.assertIn("Hoer-Modell nicht erreichbar", meldung)
+        self.assertIn("listening model not reachable", meldung)
         self.assertNotIn("ollama pull", meldung)
 
 

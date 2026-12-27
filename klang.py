@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""klang.py - Klang beschreiben: Messwerte (librosa) und Stichworte (CLAP zero-shot).
+"""klang.py - Describe the sound: measurements (librosa) and keywords (CLAP zero-shot).
 
-Modell: laion/clap-htsat-unfused (CLAP, Audio-Text-Modell, ca. 0,6 Mrd. Parameter, Datei ca. 0,6 GB,
-Lizenz Apache-2.0). Cache: modelle/hf im Projektordner. Nur dieses eine Modell wird von huggingface.co
-geladen; es wird nichts hochgeladen. Alle Stichworte sind geschaetzt.
+Model: laion/clap-htsat-unfused (CLAP, audio-text model, about 0.6 billion parameters, file about 0.6 GB,
+license Apache-2.0). Cache: modelle/hf in the project folder. Only this one model is downloaded from
+huggingface.co; nothing is uploaded. All keywords are estimates.
 """
 import os
 import sys
@@ -19,33 +19,33 @@ CLAP_SR = 48000
 FENSTER_S = 10.0
 MAX_FENSTER = 4
 
-# ---------------------------------------------------------------- Stichwortlisten (englisch -> deutsch)
+# ---------------------------------------------------------------- Keyword lists (model prompt word -> label)
 GRUPPEN = {
     "gattung": ("This is {} music.", {
         "hip hop": "Hip-Hop", "trap": "Trap", "r&b": "R&B", "pop": "Pop", "rock": "Rock",
-        "electronic dance": "Elektro/Dance", "house": "House", "techno": "Techno", "ambient": "Ambient",
-        "jazz": "Jazz", "lo-fi": "Lo-Fi", "classical": "Klassik", "phonk": "Phonk",
+        "electronic dance": "Electronic/Dance", "house": "House", "techno": "Techno", "ambient": "Ambient",
+        "jazz": "Jazz", "lo-fi": "Lo-Fi", "classical": "Classical", "phonk": "Phonk",
         "drum and bass": "Drum and Bass", "reggaeton": "Reggaeton", "heavy metal": "Metal", "folk": "Folk",
-        "cinematic orchestral": "Filmmusik/Orchester", "synthwave": "Synthwave", "funk": "Funk",
+        "cinematic orchestral": "Film score/Orchestral", "synthwave": "Synthwave", "funk": "Funk",
         "dubstep": "Dubstep", "indie": "Indie"}),
     "stimme": ("This is a recording with {}.", {
-        "rap vocals": "Rap", "sung female vocals": "gesungen weiblich", "sung male vocals": "gesungen maennlich",
-        "spoken voice": "gesprochene Stimme", "no vocals": "keine Stimme"}),
+        "rap vocals": "rap", "sung female vocals": "female singing", "sung male vocals": "male singing",
+        "spoken voice": "spoken voice", "no vocals": "no vocals"}),
     "charakter": ("This sound is {}.", {
-        "dark": "dunkel", "bright": "hell", "dreamy": "traeumerisch", "aggressive": "aggressiv", "calm": "ruhig",
-        "melancholic": "melancholisch", "playful": "verspielt", "heavy bass": "viel Bass", "distorted": "verzerrt",
-        "energetic": "energisch", "warm": "warm", "cold and sterile": "kalt", "romantic": "romantisch",
-        "mysterious": "geheimnisvoll", "epic": "episch", "minimal": "minimal", "groovy": "groovig"}),
+        "dark": "dark", "bright": "bright", "dreamy": "dreamy", "aggressive": "aggressive", "calm": "calm",
+        "melancholic": "melancholic", "playful": "playful", "heavy bass": "heavy bass", "distorted": "distorted",
+        "energetic": "energetic", "warm": "warm", "cold and sterile": "cold", "romantic": "romantic",
+        "mysterious": "mysterious", "epic": "epic", "minimal": "minimal", "groovy": "groovy"}),
     "art": ("This is the sound of {}.", {
-        "music": "Musik", "speech only": "nur Sprache", "sound effects": "Soundeffekte", "silence": "Stille",
-        "noise": "Rauschen/Geraeusch"}),
+        "music": "music", "speech only": "speech only", "sound effects": "sound effects", "silence": "silence",
+        "noise": "noise"}),
 }
-MIN_WERT = 0.10        # Stichwort nur zeigen, wenn mindestens 10 % Anteil in seiner Gruppe (das beste immer)
+MIN_WERT = 0.10        # show a keyword only with at least a 10 % share in its group (the best one always)
 
 _MODELL = {}
 
 
-# ---------------------------------------------------------------- Messwerte
+# ---------------------------------------------------------------- Measurements
 def messwerte(y, sr, ton_ereignisse_zahl=None, dauer=None):
     import librosa
     y = np.asarray(y, np.float32)
@@ -54,23 +54,23 @@ def messwerte(y, sr, ton_ereignisse_zahl=None, dauer=None):
     freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
     rms = librosa.feature.rms(S=np.sqrt(S), frame_length=2048)[0]
     aktiv = rms > 0.1 * float(np.percentile(rms, 95)) if len(rms) else np.zeros(0, bool)
-    # Helligkeit: spektraler Schwerpunkt, nur ueber Frames mit Signal
+    # brightness: spectral centroid, only over frames with signal
     cent = librosa.feature.spectral_centroid(S=np.sqrt(S), sr=sr, n_fft=2048)[0]
     c = float(np.median(cent[aktiv])) if aktiv.any() else float(np.median(cent))
-    wort = "dunkel" if c < 1800 else ("mittel" if c < 3200 else "hell")
-    # Bass-Anteil: Energie unter 150 Hz an der Gesamtenergie
+    wort = "dark" if c < 1800 else ("medium" if c < 3200 else "bright")
+    # bass share: energy below 150 Hz relative to total energy
     ges = float(S.sum()) + 1e-12
     bass = float(S[freqs < 150.0].sum()) / ges
-    # perkussiver Anteil (HPSS)
+    # percussive share (HPSS)
     H, P = librosa.decompose.hpss(S)
     perk = float(P.sum()) / (float(H.sum() + P.sum()) + 1e-12)
-    # Dynamik: laut (95 %) zu leise (10 %) in dB ueber aktive Frames
+    # dynamics: loud (95 %) vs. quiet (10 %) in dB over active frames
     if aktiv.sum() >= 5:
         db = 20.0 * np.log10(np.maximum(rms[aktiv], 1e-6))
         dyn = float(np.percentile(db, 95) - np.percentile(db, 10))
     else:
         dyn = 0.0
-    dyn_wort = "gleichmaessig" if dyn < 6 else ("mittel" if dyn < 14 else "stark schwankend")
+    dyn_wort = "steady" if dyn < 6 else ("medium" if dyn < 14 else "strongly varying")
     dichte = (ton_ereignisse_zahl / dauer) if (ton_ereignisse_zahl is not None and dauer) else None
     return {
         "helligkeit_hz": round(c), "helligkeit": wort,
@@ -95,7 +95,7 @@ def _lade_modell():
         except Exception:
             pass
         os.makedirs(HF_CACHE, exist_ok=True)
-        try:   # zuerst nur lokal, damit nichts ins Netz geht, wenn das Modell schon da ist
+        try:   # local files first, so nothing goes online if the model is already there
             proz = ClapProcessor.from_pretrained(MODELL, cache_dir=HF_CACHE, local_files_only=True)
             mod = ClapModel.from_pretrained(MODELL, cache_dir=HF_CACHE, local_files_only=True)
         except Exception:
@@ -106,7 +106,7 @@ def _lade_modell():
         return _MODELL["m"]
     except Exception as e:
         _MODELL["fehler"] = str(e)
-        print("Warnung: Klang-Modell nicht ladbar: %s" % e, file=sys.stderr)
+        print("Warning: could not load the sound model: %s" % e, file=sys.stderr)
         return None
 
 
@@ -118,7 +118,7 @@ def _als_tensor(x):
         v = getattr(x, k, None)
         if v is not None:
             return v
-    raise TypeError("unerwarteter Rueckgabetyp %s" % type(x))
+    raise TypeError("unexpected return type %s" % type(x))
 
 
 def _audio_fenster(y, sr):
@@ -134,7 +134,7 @@ def _audio_fenster(y, sr):
 
 
 def stichworte(y, sr):
-    """Gibt (stichworte_dict, modellname) oder (None, None)."""
+    """Returns (keywords_dict, model_name) or (None, None)."""
     import torch
     m = _lade_modell()
     if m is None:
@@ -162,14 +162,14 @@ def stichworte(y, sr):
                 out[gruppe] = liste
         return out, MODELL
     except Exception as e:
-        print("Warnung: Klang-Stichworte fehlgeschlagen: %s" % e, file=sys.stderr)
+        print("Warning: sound keywords failed: %s" % e, file=sys.stderr)
         return None, None
 
 
-# ---- Hoer-Modell: LFM3-Omni ueber Ollama (seit 5.12.2026 statt der CLAP-Stichworte) -------------------------
-# Test am 5.12.2026 an fuenf Tonspuren: ordnet die grobe Art richtig ein (Sprecher, Rap, Gesang, Art der Musik),
-# nennt aber oft dieselben Instrumente und sagt bei jedem Clip "keine Veraenderung". Deshalb: nur grobe
-# Einordnung, immer als "geschaetzt" kennzeichnen.
+# ---- Listening model: LFM3-Omni via Ollama (replaces the CLAP keywords since 2026-12-05) --------------------
+# Test on 2026-12-05 with five audio tracks: gets the rough category right (speaker, rap, singing, kind of music),
+# but often names the same instruments and says "no change" for every clip. Therefore: use it only for a rough
+# classification and always label it as estimated.
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 HOER_MODELL = os.environ.get("VIDEOERLEBEN_HOER_MODELL", "lfm3-omni")
 HOER_SR = 16000
@@ -184,7 +184,7 @@ HOER_FRAGE = (
 
 
 def gehoert(y, sr):
-    """Fragt das Hoer-Modell in Ollama. Gibt (text, modellname) oder (None, None); bricht nie ab."""
+    """Asks the listening model in Ollama. Returns (text, model_name) or (None, None); never aborts."""
     try:
         import base64
         import io
@@ -224,24 +224,24 @@ def gehoert(y, sr):
     except urllib.error.HTTPError as e:
         if e.code == 404:
             # Ollama is running, only the model was never pulled.
-            print("Hinweis: Hoer-Modell '%s' ist in Ollama nicht installiert. "
-                  "Mit 'ollama pull %s' laden; es bleibt bei den Messwerten."
+            print("Note: listening model '%s' is not installed in Ollama. "
+                  "Get it with 'ollama pull %s'; only the measurements are used."
                   % (HOER_MODELL, HOER_MODELL), file=sys.stderr)
         else:
-            print("Hinweis: Hoer-Modell nicht erreichbar (%s), es bleibt bei den Messwerten." % e, file=sys.stderr)
+            print("Note: listening model not reachable (%s), only the measurements are used." % e, file=sys.stderr)
         return None, None
     except Exception as e:
-        print("Hinweis: Hoer-Modell nicht erreichbar (%s), es bleibt bei den Messwerten." % e, file=sys.stderr)
+        print("Note: listening model not reachable (%s), only the measurements are used." % e, file=sys.stderr)
         return None, None
 
 
 def beschreibe(y, sr, ton_ereignisse_zahl=None, dauer=None, mit_modell=True):
-    """Gibt das Feld ton["klang"]. "gehoert" ist die Beschreibung des Hoer-Modells (oder None)."""
+    """Returns the field ton["klang"]. "gehoert" is the description by the listening model (or None)."""
     from tonbild import ist_stumm
     if ist_stumm(y):
         return None
     k = {"messwerte": messwerte(y, sr, ton_ereignisse_zahl, dauer), "stichworte": {}, "modell": None,
-         "gehoert": None, "hinweis": "geschaetzt"}
+         "gehoert": None, "hinweis": "estimated"}
     if mit_modell:
         text, name = gehoert(y, sr)
         if text:
