@@ -59,6 +59,8 @@ jobs:
           python tests/test_zeit.py
           python tests/test_aufraeumen.py
           python tests/test_gesamtbild.py
+          python tests/test_wechselbild.py
+          python tests/test_wandern.py
           python ab/tests/test_geschmack.py
           python ab/tests/test_server.py
           python ab/tests/test_clips_schneiden.py
@@ -70,5 +72,3 @@ jobs:
         run: |
           set -e
           python tests/test_bewegungsbild.py
-          python tests/test_wechselbild.py
-          python tests/test_wandern.py

@@ -78,7 +78,13 @@ def main():
         gefunden = maske_aus(d["roh"][beste])
         leer = "nichts versteckt" in art
         u = None if leer else ueberdeckung(wahr, gefunden)
-        zeilen.append((name, art, korn, beste, d["kontrast"][beste], u))
+        # Bei "nichts versteckt" gibt es keine Form: die Maske muss aus vielen kleinen Stuecken bestehen,
+        # nicht aus einer zusammenhaengenden Flaeche.
+        groesste = 0.0
+        if leer:
+            anzahl, _, stats, _ = cv2.connectedComponentsWithStats(gefunden.astype(np.uint8), 8)
+            groesste = float(stats[1:, cv2.CC_STAT_AREA].max() / gefunden.sum()) if anzahl > 1 and gefunden.sum() else 0.0
+        zeilen.append((name, art, korn, beste, d["kontrast"][beste], u, groesste))
         cap = cv2.VideoCapture(pfad)
         _, einzel = cap.read()
         cap.release()
@@ -99,6 +105,23 @@ def main():
     for z in zeilen:
         print(f"{z[0]:7} {z[1]:42} Korn {z[2]}  Karte {z[3]:5} Kontrast {z[4]:6.1f}  Treffer {('%.2f' % z[5]) if z[5] is not None else '-'}")
     print("UEBERSICHT:", os.path.join(AUS, "uebersicht.png"))
+    # Mindestwerte je Fall, 0.05 unter den Werten aus dem CI-Lauf auf main
+    # (katze 0.99, stern 0.97, linien 0.87). "nichts versteckt" hat keine Form und bekommt keine Schwelle.
+    mindest = {
+        ("katze", "innen flimmert, aussen steht", 3): 0.94,
+        ("katze", "innen jedes Bild, aussen jedes zweite", 3): 0.94,
+        ("katze", "innen jedes Bild, aussen jedes dritte", 3): 0.94,
+        ("katze", "beide kippen, im Gegentakt", 3): 0.94,
+        ("katze", "innen kippt, aussen wuerfelt neu", 3): 0.94,
+        ("stern", "innen jedes Bild, aussen jedes zweite", 2): 0.92,
+        ("linien", "innen flimmert, aussen steht", 2): 0.82,
+    }
+    for name, art, korn, _, _, u, groesste in zeilen:
+        if "nichts versteckt" in art:
+            assert groesste < 0.8, f"{name} / {art}: eine zusammenhaengende Flaeche ({groesste:.2f}) statt Rauschen"
+            continue
+        schwelle = mindest[(name, art, korn)]
+        assert u >= schwelle, f"{name} / {art}: Treffer {u:.2f} < {schwelle}"
 
 
 if __name__ == "__main__":

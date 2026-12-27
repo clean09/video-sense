@@ -138,6 +138,28 @@ def main():
     for z in zeilen:
         print(f"{z[0]:22} {z[1]:28} Mittel {z[2]:.2f}  schlechtestes {z[3]:.2f}  ({z[4]} Fenster)")
     print("UEBERSICHT:", os.path.join(AUS, "uebersicht.png"))
+    # Mindestwerte je Fall: Mittel und schlechtestes Fenster, 0.05 unter den Werten aus dem CI-Lauf auf main.
+    mindest = {
+        ("Punkte gegenlaeufig", "zieht quer (60 px/s)"): (0.86, 0.79),
+        ("Punkte gegenlaeufig", "kreist"): (0.84, 0.75),
+        ("Punkte gegenlaeufig", "dreht sich (45 Grad/s)"): (0.90, 0.83),
+        ("Punkte gegenlaeufig", "waechst und schrumpft"): (0.89, 0.78),
+        ("Punkte gegenlaeufig", "springt schnell (200 px/s)"): (0.78, 0.65),
+        ("innen flimmert", "zieht quer (60 px/s)"): (0.88, 0.79),
+        ("innen flimmert", "kreist"): (0.84, 0.72),
+        ("innen flimmert", "dreht sich (45 Grad/s)"): (0.91, 0.83),
+        ("innen flimmert", "waechst und schrumpft"): (0.90, 0.77),
+        ("innen flimmert", "springt schnell (200 px/s)"): (0.76, 0.59),
+        ("Flimmern im Gegentakt", "zieht quer (60 px/s)"): (0.90, 0.81),
+        ("Flimmern im Gegentakt", "kreist"): (0.86, 0.75),
+        ("Flimmern im Gegentakt", "dreht sich (45 Grad/s)"): (0.91, 0.84),
+        ("Flimmern im Gegentakt", "waechst und schrumpft"): (0.91, 0.78),
+        ("Flimmern im Gegentakt", "springt schnell (200 px/s)"): (0.82, 0.66),
+    }
+    for versteck, art, mittel, schlechtest, _ in zeilen:
+        soll_mittel, soll_schlecht = mindest[(versteck, art)]
+        assert mittel >= soll_mittel, f"{versteck} / {art}: Mittel {mittel:.2f} < {soll_mittel}"
+        assert schlechtest >= soll_schlecht, f"{versteck} / {art}: schlechtestes Fenster {schlechtest:.2f} < {soll_schlecht}"
 
 
 if __name__ == "__main__":
