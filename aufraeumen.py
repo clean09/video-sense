@@ -7,7 +7,7 @@ Aufruf:
   python aufraeumen.py                      alle Ausgabeordner mit Groesse und Alter auflisten (loescht nichts)
   python aufraeumen.py <ordner> [...]       genau diese Ausgabeordner loeschen
   python aufraeumen.py --aelter-als TAGE    alle Ausgabeordner loeschen, die laenger nicht geaendert wurden
-  python aufraeumen.py --nur-bilder <ordner>   Bilder loeschen, bericht.md und anker.json behalten
+  python aufraeumen.py --nur-bilder <ordner>   Bilder loeschen, die Text- und Messdateien (bericht.md, anker.json ...) behalten
 
 Geloescht wird nur in Ordnern, die wie ein Ausgabeordner aussehen (enthalten anker.json oder bericht.md), und dort nur,
 was Video Sense selbst schreibt. Mit --ausgabe kann der Ordner auch eigene Dateien enthalten; die bleiben liegen.
@@ -23,8 +23,8 @@ from pathlib import Path
 
 PROJEKT = Path(__file__).resolve().parent
 WURZEL = Path(os.environ.get("VIDEO_SENSE_OUT") or PROJEKT / "ausgabe")
-BEHALTEN = {"bericht.md", "anker.json", "quelle.json"}
-EIGENE_DATEIEN = BEHALTEN | {"strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png"}
+BEHALTEN = {"bericht.md", "anker.json", "quelle.json", "motion.json", "motion.md"}
+EIGENE_DATEIEN = BEHALTEN | {"cache.json", "strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png"}
 EIGENE_ORDNER = {"streifen", "uebergaenge", "spuren", "bewegungsbilder"}
 # textbild.py: the report points to the proof pictures, so --nur-bilder keeps text_belege
 BEHALTEN |= {"text.json", "text.md", "text_belege"}

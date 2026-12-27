@@ -121,15 +121,21 @@ with tempfile.TemporaryDirectory() as t:
         "speech recognition": (anker, "erkenne_sprache_woerter", lambda *a, **k: ([], None, [], "boom")),
         "hidden shape search": (bewegungsbild, "versteckt", kaputt),
         "music analysis": (musik, "analysiere", kaputt),
+        # A real error inside musik.messe: analysiere() swallows it and only reports it in its note.
+        "music analysis ": (musik, "_stumm", kaputt),
         "motion timing": (motion, "analyse", kaputt),
         "listening model": (klang, "gehoert", lambda y, sr: (None, None)),
     }
     for name, ersatz in ausfaelle.items():
         text = im_prozess(video, aus, [ersatz])
-        assert "not cached" in text and name in text, (name, text)
+        assert "not cached" in text and name.strip() in text, (name, text)
         assert not (aus / erleben.CACHE_DATEI).exists(), name
         if name == "hidden shape search":
             assert "search for hidden shapes is incomplete" in (aus / "bericht.md").read_text(encoding="utf-8")
+
+    # The English note of musik.py counts as a failure too.
+    english = [(musik, "messe", lambda *a, **k: (None, "music analysis failed (RuntimeError)"))]
+    assert "not cached" in im_prozess(video, aus, english)
 
     assert "cache: reused" not in im_prozess(video, aus, [])
     assert "cache: reused" in im_prozess(video, aus, [])

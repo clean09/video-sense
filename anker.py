@@ -616,7 +616,7 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
                 print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
                 musik_feld, musik_hinweis = None, "Musikanalyse fehlgeschlagen"
             # musik.analysiere never raises: a failure only shows in the note or a missing comparison
-            if (musik_feld is None and str(musik_hinweis).startswith("Musikanalyse fehlgeschlagen")) or (
+            if (musik_feld is None and str(musik_hinweis).startswith(("Musikanalyse fehlgeschlagen", "music analysis failed"))) or (
                     musik_feld and musik_feld.get("zuverlaessig") and musik_feld.get("vergleich") is None):
                 AUSFAELLE.append("music analysis")
         return {
