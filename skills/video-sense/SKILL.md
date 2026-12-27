@@ -27,7 +27,7 @@ python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 ```
 
 - 15 to 40 s for a short reel, no GPU. Prints `BERICHT: <folder>/bericht.md` and `UEBERSICHT: <folder>/zeitachse.png`.
-- Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--ohne-musik` / `--no-music` (skip music analysis), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`.
+- Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--ohne-musik` / `--no-music` (skip music analysis), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`.
 - `--measure-only` also works for `--nur-anker`. When using the video model, ask a question with `--question` / `--frage`.
 - Links need `yt-dlp`. Without it the tool says so; ask the user for the file instead.
 - Videos longer than about 3 minutes: measure first, then ask which part matters.

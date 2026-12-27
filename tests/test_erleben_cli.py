@@ -26,6 +26,12 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(english.ausgabe, "results")
         self.assertEqual(english.frage, "Why?")
 
+    def test_allow_long_aliases(self):
+        german = erleben.parse_args(["clip.mp4", "--erlaube-lang"])
+        english = erleben.parse_args(["clip.mp4", "--allow-long"])
+        self.assertTrue(german.erlaube_lang)
+        self.assertEqual(english, german)
+
 
 class FailedDownloadTest(unittest.TestCase):
     def test_failed_download_exits_cleanly_and_removes_empty_folder(self):

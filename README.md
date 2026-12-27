@@ -74,7 +74,7 @@ The output folder then contains `bericht.md` (report) and `zeitachse.png` (timel
 
 Use `--measure-only` (`--nur-anker`) to skip the video model, or `--question` (`--frage`) to ask it a question. Choose the output folder with `--out` (`--ausgabe`).
 
-Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--song "Title - Artist"`.
+Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`.
 
 Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschnitt x,y,w,h] [--von s] [--bis s] [--verlauf]`
 

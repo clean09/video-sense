@@ -240,10 +240,44 @@ def pruefe_standbild_rhythmus():
                einschaetzung == "ruhig", einschaetzung)
 
 
+def pruefe_lange_videos():
+    with tempfile.TemporaryDirectory() as tmp:
+        video = os.path.join(tmp, "kurz.mp4")
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:r=30:d=1",
+             "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", video],
+            check=True,
+        )
+        with patch.object(anker, "MAX_DAUER_S", 0.5):
+            aus = os.path.join(tmp, "zu_lang")
+            try:
+                anker.analysiere(video, aus, sprache=False, klang=False, musik=False)
+                pruefe("Zu langes Video: Abbruch vor dem Einlesen", False)
+            except anker.VideoZuLang as e:
+                text = str(e)
+                pruefe("Zu langes Video: Abbruch vor dem Einlesen", not os.path.exists(aus))
+                pruefe("Zu langes Video: Hinweis auf ffmpeg -ss und --erlaube-lang",
+                       "ffmpeg -ss" in text and "--erlaube-lang" in text, text)
+            d = anker.analysiere(video, os.path.join(tmp, "erlaubt"), sprache=False, klang=False,
+                                 musik=False, erlaube_lang=True)
+            pruefe("Zu langes Video: --erlaube-lang laeuft", len(d["szenen"]) == 1)
+            import contextlib
+            import io
+            fehler = io.StringIO()
+            with contextlib.redirect_stderr(fehler):
+                rc = anker.main(["anker.py", video, os.path.join(tmp, "cli")])
+            pruefe("Zu langes Video: CLI endet mit Fehlercode und Hinweis",
+                   rc != 0 and "zu lang" in fehler.getvalue(), "%s %s" % (rc, fehler.getvalue()))
+            rc = anker.main(["anker.py", video, os.path.join(tmp, "cli_erlaubt"), "--erlaube-lang",
+                             "--ohne-sprache", "--ohne-klang", "--ohne-musik"])
+            pruefe("Zu langes Video: CLI mit --erlaube-lang laeuft", rc == 0, str(rc))
+
+
 def main():
     os.makedirs(AUS, exist_ok=True)
     pruefe_kamerafluss()
     pruefe_standbild_rhythmus()
+    pruefe_lange_videos()
     mit = os.path.join(AUS, "synth_mit_ton.mp4")
     ohne = os.path.join(AUS, "synth_ohne_ton.mp4")
     schreibe_video(mit, True)

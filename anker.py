@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """anker.py - gemessene Fakten (Anker) und Bilder zu einem Video.
 
-Aufruf:  python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music]
-Import:  from anker import analysiere; d = analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True)
+Aufruf:  python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music] [--erlaube-lang]
+Import:  from anker import analysiere; d = analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlaube_lang=False)
 
 Schreibt anker.json, zeitachse.png, streifen/, uebergaenge/, spuren/ in den Ausgabeordner.
 """
@@ -26,6 +26,11 @@ KLEIN = 128              # lange Seite der Analysebilder
 MITTEL = 320             # lange Seite der Bilder fuer die Ausgabe
 MIN_SCHNITT_ABSTAND = 0.15
 AUSGABE_MAX = 2000       # lange Seite der Streifen-/Uebergangsbilder
+MAX_DAUER_S = 15 * 60    # laengere Videos: Abbruch vor dem Einlesen (Speicher); --erlaube-lang uebergeht das
+
+
+class VideoZuLang(Exception):
+    """Video ueber MAX_DAUER_S; wird vor dem Einlesen der Bilder ausgeloest."""
 
 
 # ----------------------------------------------------------------------------
@@ -743,10 +748,16 @@ def zeichne_zeitachse(pfad, d, mitte_thumbs, kamera_art):
 # ----------------------------------------------------------------------------
 # Hauptfunktion
 # ----------------------------------------------------------------------------
-def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True):
+def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlaube_lang=False):
     t0 = time.time()
     if not video or not os.path.isfile(video):
         raise FileNotFoundError("Videodatei nicht gefunden: %s" % video)
+    info = sonde(video)
+    if not erlaube_lang and info["dauer"] is not None and info["dauer"] > MAX_DAUER_S:
+        raise VideoZuLang(
+            "Video ist zu lang: %.1f min (Grenze %d min). Bitte einen Teil ausschneiden, z. B.:\n"
+            "  ffmpeg -ss <start> -t <laenge> -i \"%s\" -c copy teil.mp4\n"
+            "Oder mit --erlaube-lang trotzdem analysieren." % (info["dauer"] / 60.0, MAX_DAUER_S // 60, video))
     os.makedirs(ausgabeordner, exist_ok=True)
     for sub in ("streifen", "uebergaenge", "spuren"):
         p = os.path.join(ausgabeordner, sub)
@@ -756,7 +767,6 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True):
                     os.remove(os.path.join(p, f))
         os.makedirs(p, exist_ok=True)
 
-    info = sonde(video)
     klein, fps, breite, hoehe = lies_klein(video, info["fps"])
     n = len(klein)
     dauer = n / fps
@@ -940,7 +950,7 @@ def main(argv):
     args = [a for a in argv[1:] if not a.startswith("--")]
     sprache = "--ohne-sprache" not in argv
     if len(args) != 2:
-        print("Aufruf: python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music]", file=sys.stderr)
+        print("Aufruf: python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music] [--erlaube-lang]", file=sys.stderr)
         return 2
     problem = ffmpeg_problem()
     if problem:
@@ -948,9 +958,13 @@ def main(argv):
         return 1
     try:
         d = analysiere(args[0], args[1], sprache=sprache, klang="--ohne-klang" not in argv,
-                      musik="--ohne-musik" not in argv and "--no-music" not in argv)
+                      musik="--ohne-musik" not in argv and "--no-music" not in argv,
+                      erlaube_lang="--erlaube-lang" in argv)
     except FileNotFoundError as e:
         print("Fehler: %s" % e, file=sys.stderr)
+        return 1
+    except VideoZuLang as e:
+        print(e, file=sys.stderr)
         return 1
     except Exception as e:
         print("Fehler bei der Analyse: %s" % e, file=sys.stderr)

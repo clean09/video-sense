@@ -512,6 +512,8 @@ def parse_args(argv=None):
     p.add_argument("--ohne-verborgen", "--no-hidden", action="store_true",
                    help="skip the search for shapes hidden in motion or flicker")
     p.add_argument("--nur-anker", "--measure-only", action="store_true", help="measure without the video model")
+    p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
+                   help="analyse videos longer than 15 minutes anyway (needs a lot of memory)")
     p.add_argument("--song", help='supply "Title - Artist" when the platform omits the song')
     return p.parse_args(argv)
 
@@ -539,10 +541,13 @@ def main():
     eigener_ordner = not a.ausgabe and (bool(re.match(r"^https?://", a.quelle)) or (ordner / "anker.json").exists())
     angaben_uebernehmen(ordner, video_kennung(a.quelle, video), song, eigener_ordner)
 
-    from anker import analysiere
+    from anker import analysiere, VideoZuLang
     print("Messe Schnitte, Bewegung, Farbe und Ton ...")
     try:
-        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang, musik=not a.ohne_musik)
+        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,
+                           musik=not a.ohne_musik, erlaube_lang=a.erlaube_lang)
+    except VideoZuLang as e:
+        sys.exit(str(e))
     except RuntimeError:
         sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
     if anker is None:
