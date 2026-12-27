@@ -63,6 +63,12 @@ class KurzfassungTest(unittest.TestCase):
                 (ordner / b).write_bytes(b"x")
             return erleben.schreibe_bericht("test.mp4", ordner, anker, None, None, motion).read_text(encoding="utf-8")
 
+    def test_camera_line_names_every_kind_in_english(self):
+        anker = anker_mit_musik()
+        anker["bewegung"]["kamera"] = [{"start": 0.0, "ende": 10.0, "art": "drehung"},
+                                       {"start": 10.0, "ende": 15.0, "art": "uncertain"}]
+        self.assertIn("Camera: rotating 67 %, unclear 33 %", "\n".join(glance(self.bericht(anker))))
+
     def test_section_comes_first_and_holds_the_measured_facts(self):
         text = self.bericht(anker_mit_musik(), bilder=["streifen/szene_02.jpg", "streifen/szene_03.jpg",
                                                        "uebergaenge/schnitt_02.jpg"])

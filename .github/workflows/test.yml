@@ -52,6 +52,8 @@ jobs:
           python tests/test_erleben_cli.py
           python tests/test_batch.py
           python tests/test_erleben_helfer.py
+          python tests/test_kurzfassung.py
+          python tests/test_bericht_motion.py
           python tests/test_output_names.py
           python tests/test_untertitel.py
           python tests/test_cache.py

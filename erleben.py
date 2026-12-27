@@ -735,7 +735,8 @@ def motion_zeilen(motion, ordner):
 
 
 RHYTHMUS_EN = {"ruhig": "calm", "mittel": "medium", "schnell": "fast", "sehr schnell": "very fast"}
-KAMERA_EN = {"stand": "still", "schwenk": "moving/panning", "zoom": "zooming", "wackeln": "shaky"}
+KAMERA_EN = {"stand": "still", "schwenk": "moving/panning", "zoom": "zooming", "wackeln": "shaky",
+             "drehung": "rotating", "uncertain": "unclear"}
 WENDE_EN = {"Abschnittswechsel": "section change", "Einsatz/Drop": "entry/drop", "Break/Rückzug": "break"}
 
 
