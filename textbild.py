@@ -37,14 +37,20 @@ MD_ROWS = 120
 LAYER_NOTE = ("Layer is a measured guess. Check the proof image: the box marks exactly where "
               "the text is.")
 PROOF_DIR, OVERVIEW = "text_belege", "text_uebersicht.jpg"
-MAX_PROOFS, PROOF_SIDE, CELL_SIDE = 40, 640, 256
-# BGR: turquoise, orange, grey.
-COLOURS = {"overlay": (208, 224, 64), "scene": (0, 140, 255), "unknown": (160, 160, 160)}
+PROOF_SIDE, CELL_SIDE = 640, 256
+# The contact sheet is only a glance; every text has its own proof picture anyway.
+MAX_CELLS = 40
+# Space between the lettering and the outline drawn around it (pixels of the proof picture).
+BOX_PAD = 5
+# BGR: turquoise, orange, magenta.
+COLOURS = {"overlay": (208, 224, 64), "scene": (0, 140, 255), "unknown": (255, 0, 255)}
 # Motion is measured with optical flow on a small picture between a sampled frame and the
 # frame about FLOW_GAP seconds later.
 FLOW_SIDE, FLOW_GAP = 480, 0.1
 # Background shift (pixels of the small picture) from which it counts as moving.
 FLOW_MOVING = 1.2
+# Degrees between upper and lower edge of a line from which it counts as seen at an angle.
+PERSPECTIVE = 7
 
 
 def load_engine():
@@ -501,7 +507,7 @@ def judge(event, cuts, lane):
     converge = float(np.median([o.get("converge", 0.0) for o in observations]))
     tilts = [abs(o["tilt"]) for o in observations if "tilt" in o]
     tilt = float(np.median(tilts)) if tilts else None
-    if converge > 7:
+    if converge > PERSPECTIVE:
         evidence.append((-2.0, "lettering is distorted in perspective"))
     elif tilt is not None and tilt > 4:
         evidence.append((-1.0, "lettering is tilted"))
@@ -529,6 +535,10 @@ def judge(event, cuts, lane):
         return "unknown", 0.0, reasons + ["measurements contradict each other"]
     if abs(score) < 1.5:
         return "unknown", 0.0, reasons or ["nothing measurable"]
+    # Moving with the background and being tilted also happens to animated typography, where
+    # the whole composition moves. Only perspective tells that the text is part of the world.
+    if score < 0 and converge <= PERSPECTIVE:
+        return "unknown", 0.0, reasons + ["no perspective: could also be animated typography"]
     confidence = 0.45 + 0.1 * abs(score) - 0.1 * min(for_scene, for_overlay)
     return ("overlay" if score > 0 else "scene"), round(min(0.9, confidence), 2), reasons
 
@@ -541,18 +551,6 @@ def add_layers(events, cuts):
                      layer_reasons=reasons)
     for event in events:
         del event["_track"]
-
-
-def proof_choice(events):
-    """The events that get a picture: large text that stays, new words before repeats."""
-    seen, weights = set(), {}
-    for e in events:
-        words = words_of(e["text"])
-        weights[id(e)] = ((e["box"][3] - e["box"][1]) * min(e["end"] - e["start"], 4.0)
-                          * e["confidence"] * (0.3 if words in seen else 1.0))
-        seen.add(words)
-    best = sorted(events, key=lambda e: weights[id(e)], reverse=True)[:MAX_PROOFS]
-    return sorted(best, key=lambda e: e["frame_time_s"])
 
 
 def save_jpg(path, picture, quality=70):
@@ -568,24 +566,59 @@ def shrink(picture, side):
     return cv2.resize(picture, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
 
 
-def mark(frame, event):
-    """The frame with the box of the event and its number."""
+def padded(quad):
+    """The corners (top left, top right, bottom right, bottom left) moved outwards."""
+    across, down = quad[1] - quad[0], quad[3] - quad[0]
+    across = across / max(np.linalg.norm(across), 1e-9)
+    down = down / max(np.linalg.norm(down), 1e-9)
+    signs = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    return np.int32(np.round([p + BOX_PAD * (x * across + y * down)
+                              for p, (x, y) in zip(quad, signs)]))
+
+
+def label_place(rect, w, h, taken, width, height):
+    """Top left corner for a number next to its box that covers as little text as possible."""
+    x0, y0, x1, y1 = rect
+    places = [(x0, y0 - h - 2), (x0, y1 + 3), (x0 - w - 3, y0), (x1 + 3, y0),
+              (x1 - w, y0 - h - 2), (x1 - w, y1 + 3)]
+    places = [(int(np.clip(x, 0, max(width - w, 0))), int(np.clip(y, 0, max(height - h, 0))))
+              for x, y in places]
+
+    def covered(place):
+        x, y = place
+        return sum(max(min(x + w, c) - max(x, a), 0) * max(min(y + h, d) - max(y, b), 0)
+                   for a, b, c, d in taken)
+
+    return min(places, key=covered)
+
+
+def mark(frame, events):
+    """The frame with the box of each event and its number."""
     picture = frame.copy()
     height, width = picture.shape[:2]
-    colour = COLOURS[event["layer"]]
-    quad = np.int32(np.round(np.array(event["quad"]) * (width, height)))
-    cv2.polylines(picture, [quad], True, colour, 2, cv2.LINE_AA)
-    label = str(event["id"])
-    (w, h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-    x = int(np.clip(quad[:, 0].min(), 0, max(width - w - 6, 0)))
-    # Above the box, or below it if there is no room, so the text stays visible.
-    y = int(quad[:, 1].min()) - h - 10
-    if y < 0:
-        y = int(min(quad[:, 1].max() + 4, height - h - 8))
-    cv2.rectangle(picture, (x, y), (x + w + 6, y + h + 8), colour, -1)
-    cv2.putText(picture, label, (x + 3, y + h + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0),
-                2, cv2.LINE_AA)
+    quads = [padded(np.array(e["quad"]) * (width, height)) for e in events]
+    # A dark rim keeps the coloured outline visible on any background.
+    for event, quad in zip(events, quads):
+        cv2.polylines(picture, [quad], True, (0, 0, 0), 5, cv2.LINE_AA)
+        cv2.polylines(picture, [quad], True, COLOURS[event["layer"]], 2, cv2.LINE_AA)
+    rects = [(*quad.min(axis=0), *quad.max(axis=0)) for quad in quads]
+    taken = list(rects)
+    for event, rect in zip(events, rects):
+        label = str(event["id"])
+        (w, h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+        w, h = w + 6, h + 8
+        x, y = label_place(rect, w, h, taken, width, height)
+        taken.append((x, y, x + w, y + h))
+        cv2.rectangle(picture, (x, y), (x + w, y + h), COLOURS[event["layer"]], -1)
+        cv2.putText(picture, label, (x + 3, y + h - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                    (0, 0, 0), 2, cv2.LINE_AA)
     return picture
+
+
+def prominence(event):
+    """Large text that stays is what a viewer notices most."""
+    return ((event["box"][3] - event["box"][1]) * min(event["end"] - event["start"], 4.0)
+            * event["confidence"])
 
 
 def overview(cells):
@@ -604,14 +637,14 @@ def overview(cells):
 
 
 def write_proofs(video, outdir, events):
-    """Second pass over the video: marked pictures for the chosen events."""
+    """Second pass over the video: one marked picture per moment, covering every event."""
     folder = outdir / PROOF_DIR
     # Pictures of an earlier run would no longer belong to their numbers.
     for old in folder.glob("*.jpg"):
-        if re.fullmatch(r"\d{3,}\.jpg", old.name):
+        if re.fullmatch(r"(\d{3,}|t\d+\.\d+)\.jpg", old.name):
             old.unlink()
     (outdir / OVERVIEW).unlink(missing_ok=True)
-    pending = [e for e in proof_choice(events) if "quad" in e]
+    pending = sorted((e for e in events if "quad" in e), key=lambda e: e["frame_time_s"])
     if not pending:
         return
     folder.mkdir(parents=True, exist_ok=True)
@@ -633,16 +666,22 @@ def write_proofs(video, outdir, events):
             continue
         frame = shrink(frame, PROOF_SIDE)
         while pending and pending[0]["frame_time_s"] <= due:
-            event = pending.pop(0)
-            picture = mark(frame, event)
-            name = f"{event['id']:03d}.jpg"
+            moment = pending[0]["frame_time_s"]
+            group = [e for e in pending if e["frame_time_s"] == moment]
+            del pending[:len(group)]
+            picture = mark(frame, group)
+            name = f"t{moment:08.3f}.jpg"
             save_jpg(folder / name, picture)
-            event["proof_image"] = f"{PROOF_DIR}/{name}"
-            cells.append((shrink(picture, CELL_SIDE),
-                          f"#{event['id']}  {event['frame_time_s']:.1f}s  {event['layer']}"))
+            for event in group:
+                event["proof_image"] = f"{PROOF_DIR}/{name}"
+            caption = " ".join(f"#{e['id']}" for e in group)
+            cells.append((max(map(prominence, group)), moment, shrink(picture, CELL_SIDE),
+                          f"{moment:.1f}s {caption}"))
     cap.release()
     if cells:
-        save_jpg(outdir / OVERVIEW, overview(cells))
+        best = sorted(cells, key=lambda c: c[0], reverse=True)[:MAX_CELLS]
+        save_jpg(outdir / OVERVIEW,
+                 overview([cell[2:] for cell in sorted(best, key=lambda c: c[1])]))
 
 
 def position(box):
@@ -658,19 +697,18 @@ def markdown(data):
              f"(times are accurate to about {0.5 / data['fps']:.1f} s or worse). "
              "Box = x0,y0,x1,y1 as fractions of the frame (0,0 = top left). Layer: overlay = "
              "put on top of the picture, scene = part of the filmed or drawn world (sign, "
-             f"poster, screen, clothing). Proof pictures are in {PROOF_DIR}/, all together in "
-             f"{OVERVIEW}.", ""]
+             "poster, screen, clothing). The number after it is the confidence of that guess "
+             "(reasons: layer_reasons in text.json); OCR is how surely the letters were read. "
+             f"Proof pictures are in {PROOF_DIR}/ (one per moment, boxes numbered like #), an "
+             f"overview in {OVERVIEW}.", ""]
     if not data["events"]:
         return "\n".join(lines + ["No text found.", ""])
-    lines += ["| # | Time (s) | Position | Box | Appears | Conf. | Layer | Proof | Text |",
+    lines += ["| # | Time (s) | Position | Box | Appears | OCR | Layer | Proof | Text |",
               "|---|---|---|---|---|---|---|---|---|"]
     shown = data["events"]
     if len(shown) > MD_ROWS:
         # Keep what a viewer notices most: large text that stays.
-        def weight(e):
-            return (e["box"][3] - e["box"][1]) * min(e["end"] - e["start"], 4.0) * e["confidence"]
-
-        keep = {id(e) for e in sorted(shown, key=weight, reverse=True)[:MD_ROWS]}
+        keep = {id(e) for e in sorted(shown, key=prominence, reverse=True)[:MD_ROWS]}
         shown = [e for e in shown if id(e) in keep]
         lines[-4:-4] = [f"Dense text (screen recording?): the {MD_ROWS} most prominent of "
                         f"{len(data['events'])} events are listed, all are in text.json.", ""]
@@ -682,8 +720,13 @@ def markdown(data):
                               for key in ("box_start", "box_end"))
         text = e["text"].replace("|", "\\|")
         proof = e.get("proof_image", "-").rsplit("/", 1)[-1]
+        layer = e["layer"]
+        if layer != "unknown":
+            layer += f" {e['layer_confidence']:.2f}"
+        if "not where the text of this video usually is" in e["layer_reasons"]:
+            layer += ", unusual place"
         lines.append(f"| {e['id']} | {e['start']:.1f}-{e['end']:.1f} | {where} | {box} "
-                     f"| {e['appears']} | {e['confidence']:.2f} | {e['layer']} | {proof} "
+                     f"| {e['appears']} | {e['confidence']:.2f} | {layer} | {proof} "
                      f"| {text} |")
     return "\n".join(lines + [""])
 

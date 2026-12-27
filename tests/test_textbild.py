@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from textbild import COLOURS, events_from, load_engine, normalise, textbild
+from textbild import BOX_PAD, COLOURS, events_from, load_engine, normalise, textbild
 
 FPS, W, H = 20, 960, 540
 FEHLER, ANZAHL = [], [0]
@@ -61,8 +61,29 @@ def pruefe_zeit_box(e, name, start, ende, box):
            f"{name}: Box {ist} liegt nicht in {box}")
 
 
+def schraege_zeile(welt, text, ecken):
+    """A board with a line of text on it that is seen at the angle given by ecken."""
+    flach = np.full((110, 740, 3), 200, np.uint8)
+    cv2.putText(flach, text, (20, 90), cv2.FONT_HERSHEY_DUPLEX, 2.6, (20, 20, 20), 5, cv2.LINE_AA)
+    matrix = cv2.getPerspectiveTransform(
+        np.float32([[0, 0], [740, 0], [740, 110], [0, 110]]), np.float32(ecken))
+    schrift = cv2.warpPerspective(flach, matrix, welt.shape[1::-1], borderValue=(200,) * 3)
+    cv2.rectangle(welt, (360, 0), (940, 175), (200,) * 3, -1)
+    welt[:175, 360:940] = schrift[:175, 360:940]
+
+
+def gedreht(welt, text, x, y, grad):
+    """A tilted line without perspective, as in animated typography."""
+    ebene = np.zeros(welt.shape[:2], np.uint8)
+    cv2.putText(ebene, text, (x, y), cv2.FONT_HERSHEY_DUPLEX, 1.6, 255, 3, cv2.LINE_AA)
+    ebene = cv2.warpAffine(ebene, cv2.getRotationMatrix2D((x + 200, y), grad, 1.0),
+                           welt.shape[1::-1])
+    welt[ebene > 100] = 255
+
+
 def ebenen_video(pfad):
-    """3 s: the background (with a sign) moves left, one text stays put on top of it."""
+    """3 s: the background moves left, one text stays put on top of it. Part of the background:
+    a level sign, a sign seen at an angle and a tilted headline."""
     zufall = np.random.default_rng(1)
     welt = cv2.resize(zufall.integers(40, 160, (H // 12, (W + 360) // 12), np.uint8),
                       (W + 360, H), interpolation=cv2.INTER_CUBIC)
@@ -70,6 +91,8 @@ def ebenen_video(pfad):
     cv2.rectangle(welt, (380, 180), (900, 320), (200, 200, 200), -1)
     cv2.putText(welt, "CENTRAL STATION", (400, 270), cv2.FONT_HERSHEY_DUPLEX, 1.6, (20, 20, 20),
                 3, cv2.LINE_AA)
+    schraege_zeile(welt, "OPEN ALL NIGHT", [[390, 0], [850, 65], [850, 108], [390, 175]])
+    gedreht(welt, "BIG SUMMER SALE", 420, 390, 8)
     aus = cv2.VideoWriter(pfad, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
     assert aus.isOpened()
     for k in range(3 * FPS):
@@ -101,7 +124,7 @@ def lies_bild(pfad):
 
 
 def pruefe_beleg(ordner, e, farbe):
-    """The proof picture exists and its box outline has the layer colour where the text is."""
+    """The proof picture exists; its box outline has the layer colour and a dark rim."""
     if "proof_image" not in e:
         pruefe(False, f"kein Beleg-Bild: {e['text']}")
         return
@@ -109,11 +132,13 @@ def pruefe_beleg(ordner, e, farbe):
     pruefe(bild is not None and max(bild.shape[:2]) == 640, f"Beleg {e['proof_image']}")
     h, b = bild.shape[:2]
     ecken = np.array(e["quad"]) * (b, h)
+    r = BOX_PAD + 3
     for a, z in zip(ecken, np.roll(ecken, -1, axis=0)):
         x, y = np.round((a + z) / 2).astype(int)
-        nah = bild[max(y - 3, 0):y + 4, max(x - 3, 0):x + 4].reshape(-1, 3).astype(int)
+        nah = bild[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1].reshape(-1, 3).astype(int)
         pruefe((np.abs(nah - farbe).sum(axis=1) < 150).any(),
                f"Box-Rahmen fehlt bei {x},{y}: {e['text']}")
+        pruefe((nah.sum(axis=1) < 120).any(), f"dunkle Kontur fehlt bei {x},{y}: {e['text']}")
     mitte = ecken.mean(axis=0) / (b, h)
     pruefe(e["box"][0] < mitte[0] < e["box"][2] and e["box"][1] < mitte[1] < e["box"][3],
            f"Ecken passen nicht zur Box: {e}")
@@ -124,21 +149,32 @@ def pruefe_ebenen(engine, t):
     ebenen_video(video)
     daten = textbild(video, ziel, engine=engine)
     fest = finde(daten["events"], "DAILY UPDATE")
+    # A level sign and a tilted headline that move with the background cannot be told apart
+    # from an animated composition; only the sign seen at an angle is clearly part of it.
+    erwartet = {"DAILY UPDATE": "overlay", "OPEN ALL NIGHT": "scene",
+                "CENTRAL STATION": "unknown", "BIG SUMMER SALE": "unknown"}
+    for text, ebene in erwartet.items():
+        e = fest if text == "DAILY UPDATE" else finde(daten["events"], text)
+        if e:
+            pruefe(e["layer"] == ebene, f"{text}: {e['layer']} {e['layer_reasons']}")
+            pruefe_beleg(ziel, e, COLOURS[ebene])
+            if ebene == "unknown":
+                pruefe("moves together with the background" in e["layer_reasons"],
+                       f"{text}: Bewegung nicht gemessen {e['layer_reasons']}")
     schild = finde(daten["events"], "CENTRAL STATION")
     if fest and schild:
-        pruefe(fest["layer"] == "overlay", f"Overlay: {fest['layer']} {fest['layer_reasons']}")
-        pruefe(schild["layer"] == "scene", f"Schild: {schild['layer']} {schild['layer_reasons']}")
-        pruefe_beleg(ziel, fest, COLOURS["overlay"])
-        pruefe_beleg(ziel, schild, COLOURS["scene"])
         x, y = (schild["box"][0] + schild["box"][2]) / 2, (schild["box"][1] + schild["box"][3]) / 2
         # The sign text is centred at world x ~ 590, y ~ 255 and moves 100 px per second.
         soll = (590 - 100 * schild["frame_time_s"]) / W
         pruefe(abs(x - soll) < 0.05 and abs(y - 255 / H) < 0.05,
                f"Beleg-Box falsch: {x:.2f},{y:.2f} statt {soll:.2f}")
+    bilder = {e.get("proof_image") for e in daten["events"]}
+    pruefe(None not in bilder and len(bilder) < len(daten["events"]),
+           f"nicht ein Bild je Zeitpunkt fuer alle Texte: {bilder}")
     pruefe(lies_bild(ziel / "text_uebersicht.jpg") is not None, "Kontaktbogen fehlt")
     md = (ziel / "text.md").read_text(encoding="utf-8")
-    pruefe("Layer is a measured guess" in md and "| Layer | Proof |" in md and ".jpg" in md,
-           "text.md ohne Ebene/Beleg")
+    pruefe("Layer is a measured guess" in md and "| OCR | Layer | Proof |" in md
+           and ".jpg" in md and "| scene 0." in md, "text.md ohne Ebene/Vertrauen/Beleg")
 
     video = str(Path(t) / "s.mp4")
     schraeg_video(video)
