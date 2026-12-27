@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as t:
     assert "## Platform subtitles" in bericht, bericht
     teil = bericht.split("## Platform subtitles", 1)[1]
     assert "Language `en`, uploaded by the creator" in teil, teil
-    assert "- 0:01.2  Hello & welcome  (1.20-3.40 s)" in teil, teil
+    assert '- 0:01.2  "Hello & welcome"  (1.20-3.40 s)' in teil, teil
     assert "Also available: de" in teil, teil
     assert "Whisper's transcript" in teil and "## Text mit Zeiten" in bericht
 

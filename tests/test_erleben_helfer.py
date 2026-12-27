@@ -83,9 +83,9 @@ class TextMitZeitenTest(unittest.TestCase):
         zeilen = [z for z in erleben.text_mit_zeiten({"woerter": woerter})
                   if z.startswith("- ")]
         self.assertEqual(len(zeilen), 3)
-        self.assertTrue(zeilen[0].startswith("- 0:00.0  a b"), zeilen[0])
-        self.assertTrue(zeilen[1].startswith("- 0:01.5  c"), zeilen[1])
-        self.assertTrue(zeilen[2].startswith("- 0:02.6  d"), zeilen[2])
+        self.assertTrue(zeilen[0].startswith('- 0:00.0  "a b"'), zeilen[0])
+        self.assertTrue(zeilen[1].startswith('- 0:01.5  "c"'), zeilen[1])
+        self.assertTrue(zeilen[2].startswith('- 0:02.6  "d"'), zeilen[2])
 
     def test_no_words(self):
         self.assertEqual(erleben.text_mit_zeiten({"woerter": []}), [])
@@ -96,7 +96,7 @@ class TextMitZeitenTest(unittest.TestCase):
         zeilen = [z for z in erleben.text_mit_zeiten(
             {"woerter": [{"wort": "hallo", "start": 61.2, "ende": 61.8}]})
             if z.startswith("- ")]
-        self.assertEqual(zeilen, ["- 1:01.2  hallo  (61.20-61.80 s)"])
+        self.assertEqual(zeilen, ['- 1:01.2  "hallo"  (61.20-61.80 s)'])
 
 
 class AngabenZeilenTest(unittest.TestCase):
@@ -132,7 +132,7 @@ class AngabenZeilenTest(unittest.TestCase):
     def test_creator_and_platform_lines(self):
         zeilen = self.zeilen_fuer(
             {"song": "Ein Song", "ersteller": "Z", "plattform": "Test"})
-        self.assertIn("- Ersteller: Z (Test)", zeilen)
+        self.assertIn('- Ersteller: "Z" (Test)', zeilen)
 
     def test_missing_song(self):
         zeilen = self.zeilen_fuer({})

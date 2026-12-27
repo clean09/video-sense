@@ -148,8 +148,10 @@ with tempfile.TemporaryDirectory() as t:
     ohne_ocr = [(textbild, "load_engine", lambda: None)]
     text = im_prozess(video, aus, ohne_ocr, "--fresh")
     assert "needs RapidOCR" in text and "not cached" not in text, text
-    assert "## On-screen text" not in (aus / "bericht.md").read_text(encoding="utf-8")
+    fehlt_zeile = "On-screen text: not measured (install requirements-ocr.txt)"
+    assert fehlt_zeile in (aus / "bericht.md").read_text(encoding="utf-8")
     assert "cache: reused" in im_prozess(video, aus, ohne_ocr)
+    assert fehlt_zeile in (aus / "bericht.md").read_text(encoding="utf-8")
     if textbild.load_engine() is not None:
         assert "cache: reused" not in im_prozess(video, aus, [])
         assert "## On-screen text" in (aus / "bericht.md").read_text(encoding="utf-8")
