@@ -1,0 +1,617 @@
+# -*- coding: utf-8 -*-
+"""motion.py - two measurements for editors and motion designers.
+
+1. Timing to the beat: offset of every cut, motion peak and motion stop to the
+   nearest beat (ms and frames), and whether it sits on the 1/4 or 1/8 grid.
+2. Frame cadence at full fps: held frames (animation "on 2s/3s", still
+   stretches), 1-2 frame flashes, sudden jumps in motion energy.
+
+Usage:   python motion.py <video> <outdir>
+Writes:  <outdir>/motion.json and <outdir>/motion.md
+
+If <outdir>/anker.json (written by anker.py) belongs to the same video, its
+cuts and beats are used. Otherwise beats come from librosa and cuts from a
+simple frame-difference measure.
+"""
+import json
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from scripts.setup import ffmpeg_problem
+
+SIDE = 128                  # frames are squeezed to SIDE x SIDE gray (aspect is irrelevant here)
+BLOCKS = 16                 # BLOCKS x BLOCKS cells for the "did anything change" test
+HELD_MAX = 1.5              # a frame is held if no cell changed by more than this (0..255)
+ON_BEAT_S = 0.05            # "on the grid" tolerance: this or one frame, whichever is larger
+STILL_S = 0.5               # held stretches from this length are listed
+AUDIO_SR = 22050
+MAX_ROWS = 40               # table rows per list in motion.md
+
+
+# ----------------------------------------------------------------------------
+# Reading
+# ----------------------------------------------------------------------------
+def probe(video):
+    """fps, nominal fps and whether there is an audio stream."""
+    p = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", video],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    streams = json.loads(p.stdout or "{}").get("streams", [])
+
+    def rate(text):
+        try:
+            a, b = text.split("/")
+            return float(a) / float(b)
+        except (AttributeError, ValueError, ZeroDivisionError):
+            return 0.0
+
+    pictures = [s for s in streams if s.get("codec_type") == "video"
+                and not s.get("disposition", {}).get("attached_pic")]
+    if not pictures:
+        raise RuntimeError("No video stream found: " + video)
+    fps = rate(pictures[0].get("avg_frame_rate"))
+    nominal = rate(pictures[0].get("r_frame_rate"))
+    if not 1 <= fps <= 480:
+        fps = nominal if 1 <= nominal <= 480 else 25.0
+    return {"fps": fps, "nominal_fps": nominal, "index": pictures[0].get("index", 0),
+            "has_audio": any(s.get("codec_type") == "audio" for s in streams)}
+
+
+def read_frames(video, stream_index=0):
+    """One sequential decode. Returns per-frame statistics; frames are not kept.
+
+    d1/d2/d3: mean absolute difference to the frame 1, 2, 3 before.
+    cell:     largest cell difference to the previous frame.
+    hist:     histogram difference to the previous frame (0..1).
+    """
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", video, "-map", "0:%d" % stream_index,
+           "-vf", "scale=%d:%d:flags=area,format=gray" % (SIDE, SIDE), "-f", "rawvideo", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    out = {k: [] for k in ("d1", "d2", "d3", "cell", "hist", "bright")}
+    recent = []
+    old_hist = None
+    size = SIDE * SIDE
+    while True:
+        raw = proc.stdout.read(size)
+        if len(raw) < size:
+            break
+        frame = np.frombuffer(raw, np.uint8).reshape(SIDE, SIDE)
+        hist = np.bincount(frame.ravel() >> 4, minlength=16) / size
+        for back in (1, 2, 3):
+            if len(recent) >= back:
+                diff = cv2.absdiff(frame, recent[-back])
+                out["d%d" % back].append(cv2.mean(diff)[0])
+                if back == 1:
+                    cells = cv2.resize(diff.astype(np.float32), (BLOCKS, BLOCKS), interpolation=cv2.INTER_AREA)
+                    out["cell"].append(float(cells.max()))
+            else:
+                out["d%d" % back].append(0.0)
+                if back == 1:
+                    out["cell"].append(0.0)
+        out["hist"].append(0.0 if old_hist is None else 0.5 * float(np.abs(hist - old_hist).sum()))
+        out["bright"].append(cv2.mean(frame)[0])
+        old_hist = hist
+        recent = (recent + [frame])[-3:]
+    proc.stdout.close()
+    proc.wait()
+    if not out["d1"]:
+        raise RuntimeError("No readable frames in: " + video)
+    return {k: np.array(v, dtype=np.float64) for k, v in out.items()}
+
+
+def read_audio(video):
+    """Mono samples starting at video time zero, or None."""
+    p = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", video, "-vn", "-af", "aresample=async=1:first_pts=0",
+                        "-ac", "1", "-ar", str(AUDIO_SR), "-f", "f32le", "-"], capture_output=True, timeout=600)
+    if p.returncode != 0 or len(p.stdout) < AUDIO_SR:
+        return None
+    return np.frombuffer(p.stdout[:len(p.stdout) // 4 * 4], np.float32)
+
+
+# ----------------------------------------------------------------------------
+# Cuts, flashes, cadence
+# ----------------------------------------------------------------------------
+def find_flashes(s):
+    """Inserts of 1-2 frames that differ strongly, or are much brighter, than both sides."""
+    n = len(s["d1"])
+    found = []
+    i = 1
+    while i < n - 1:
+        hit = None
+        for length in (1, 2):
+            after = i + length                  # first frame after the insert
+            if after >= n:
+                break
+            enter, leave = s["d1"][i], s["d1"][after]
+            across = s["d%d" % (length + 1)][after]
+            returns = min(enter, leave) >= 20 and across < 0.4 * min(enter, leave)
+            inside = s["bright"][i:after]
+            bright = inside.min() - max(s["bright"][i - 1], s["bright"][after]) >= 50
+            if returns or bright:
+                hit = {"frame": i, "length": length, "kind": "bright" if bright else "insert",
+                       "returns": bool(returns)}
+                break
+        if hit:
+            found.append(hit)
+            i += hit["length"] + 1
+        else:
+            i += 1
+    return found
+
+
+def find_cuts(s, fps, flashes):
+    """Simple cut measure; index = first frame of the new shot."""
+    d = s["d1"]
+    n = len(d)
+    skip = set()
+    for f in flashes:
+        if f["returns"]:                        # same picture before and after: not a cut
+            skip.update((f["frame"], f["frame"] + f["length"]))
+    candidates = []
+    for i in range(1, n):
+        if i in skip:
+            continue
+        around = np.concatenate([d[max(1, i - 8):i], d[i + 1:i + 9]])
+        ref = float(np.median(around)) if len(around) else 0.0
+        if d[i] >= max(12.0, 3.0 * ref + 4.0) and (s["hist"][i] >= 0.10 or d[i] >= 30.0):
+            candidates.append(i)
+    gap = int(math.ceil(0.15 * fps))
+    chosen = []
+    for i in sorted(candidates, key=lambda k: -d[k]):
+        if all(abs(i - j) >= gap for j in chosen):
+            chosen.append(i)
+    return sorted(chosen)
+
+
+def held_runs(held):
+    """(start, length) of every run of held frames."""
+    runs = []
+    i = 0
+    while i < len(held):
+        if held[i]:
+            j = i
+            while j < len(held) and held[j]:
+                j += 1
+            runs.append((i, j - i))
+            i = j
+        else:
+            i += 1
+    return runs
+
+
+def find_cadence(held, fps, breaks):
+    """Stretches where the picture changes exactly every k-th frame (k = 2, 3, 4)."""
+    changes = [i for i in range(len(held)) if not held[i]]
+    steps = [b - a for a, b in zip(changes, changes[1:])]
+    found = []
+    i = 0
+    while i < len(steps):
+        k = steps[i]
+        j = i
+        while j < len(steps) and steps[j] == k and changes[j + 1] not in breaks:
+            j += 1
+        if k in (2, 3, 4) and j - i >= 4:
+            found.append({"start_s": round(changes[i] / fps, 3), "end_s": round((changes[j] + k) / fps, 3),
+                          "on": k, "new_pictures_per_s": round(fps / k, 2), "pictures": j - i + 1})
+        i = max(j, i + 1)
+    return found
+
+
+def energy_curve(s, cuts, flashes):
+    """Mean frame difference with cut and flash jumps replaced by their neighbours."""
+    e = s["d1"].copy()
+    bad = np.zeros(len(e), bool)
+    bad[0] = True
+    bad[[c for c in cuts if c < len(e)]] = True
+    for f in flashes:
+        bad[f["frame"]:f["frame"] + f["length"] + 1] = True
+    if bad.all():
+        return np.zeros(len(e))
+    idx = np.arange(len(e))
+    e[bad] = np.interp(idx[bad], idx[~bad], e[~bad])
+    return e
+
+
+def motion_events(e, held, fps, cuts):
+    """Frame indices of clear motion peaks and of motion stops."""
+    from scipy.signal import find_peaks
+    n = len(e)
+    width = max(3, int(round(0.15 * fps)) | 1)
+    smooth = np.convolve(np.pad(e, width // 2, mode="edge"), np.ones(width) / width, mode="valid")
+    spread = float(np.percentile(smooth, 95) - np.percentile(smooth, 10))
+    peaks, _ = find_peaks(smooth, prominence=max(1.0, 0.35 * spread), distance=max(1, int(round(0.25 * fps))))
+    peaks = [int(p) for p in peaks if all(abs(p - c) > 2 for c in cuts)]
+
+    w = max(3, int(round(0.25 * fps)))
+    stops = []
+    for j in range(1, n - w):
+        # j is the last change: the picture reaches its final state at j / fps.
+        if held[j] or not held[j + 1:j + w + 1].all():
+            continue
+        if any(j - w < c <= j + w for c in cuts):
+            continue
+        if e[max(1, j - 2 * w):j + 1].max() >= 1.5:
+            stops.append(j)
+    return peaks, stops
+
+
+def speed_changes(e, held, fps, cuts):
+    """Sudden jumps of the mean motion energy inside one shot.
+
+    Both sides must keep moving (no hold longer than 3 frames), so that a plain
+    start or stop of motion is not reported as a tempo change.
+    """
+    w = max(4, int(round(0.5 * fps)))
+    total = np.concatenate([[0.0], np.cumsum(e)])
+    edges = [1] + [c for c in cuts if 1 < c < len(e)] + [len(e)]
+    candidates = []
+    for a, b in zip(edges, edges[1:]):
+        for i in range(a + w, b - w + 1):
+            before = (total[i] - total[i - w]) / w
+            after = (total[i + w] - total[i]) / w
+            if min(before, after) < 0.5 or max(before, after) < 1.5:
+                continue
+            if any(length > 3 for part in (held[i - w:i], held[i:i + w]) for _, length in held_runs(part)):
+                continue
+            ratio = after / before
+            if ratio >= 2.5 or ratio <= 0.4:
+                candidates.append((abs(math.log(ratio)), i, ratio))
+    chosen = []
+    for _, i, ratio in sorted(candidates, reverse=True):
+        if all(abs(i - j) >= w for j, _ in chosen):
+            chosen.append((i, ratio))
+    return [{"time_s": round(i / fps, 3), "factor": round(float(r), 2)} for i, r in sorted(chosen)]
+
+
+# ----------------------------------------------------------------------------
+# Beats
+# ----------------------------------------------------------------------------
+def librosa_beats(samples):
+    import librosa
+    envelope = librosa.onset.onset_strength(y=samples, sr=AUDIO_SR)
+    _, beats = librosa.beat.beat_track(onset_envelope=envelope, sr=AUDIO_SR, units="time")
+    return np.asarray(beats, dtype=np.float64)
+
+
+def beat_shift(samples, beats):
+    """One common correction (s) that moves the tracked beats onto the audio attacks.
+
+    librosa places beats on 23 ms frames and tends to report them slightly late
+    (about 20 ms on click tracks). Returns 0 if no shift stands out.
+    """
+    if samples is None or len(beats) < 4:
+        return 0.0
+    hop = 128
+    high = np.diff(samples.astype(np.float64))
+    frames = len(high) // hop
+    if frames < 10:
+        return 0.0
+    level = np.log1p(1000.0 * np.sqrt((high[:frames * hop].reshape(frames, hop) ** 2).mean(axis=1)))
+    rise = np.maximum(np.diff(level), 0.0)
+    rise = np.convolve(rise, [0.25, 0.5, 1.0, 0.5, 0.25], mode="same")
+    times = (np.arange(1, frames) + 0.5) * hop / AUDIO_SR
+    shifts = np.arange(-0.060, 0.0401, 0.002)
+    score = np.array([np.interp(beats + d, times, rise).mean() for d in shifts])
+    best = int(np.argmax(score))
+    if score[best] <= 0 or score[best] < 2.0 * float(np.median(score)):
+        return 0.0
+    return float(shifts[best])
+
+
+def binomial_tail(hits, n, p):
+    """Probability of at least `hits` successes by chance."""
+    if not n:
+        return None
+    return float(min(1.0, sum(math.comb(n, k) * p ** k * (1 - p) ** (n - k) for k in range(hits, n + 1))))
+
+
+def beat_grid(beats):
+    """Beat period and the 1/8 positions between the beats (and half a beat past both ends)."""
+    period = float(np.median(np.diff(beats)))
+    halves = np.concatenate([[beats[0] - period / 2], (beats[:-1] + beats[1:]) / 2, [beats[-1] + period / 2]])
+    return period, halves
+
+
+def time_events(events, beats, fps):
+    """events: [(kind, frame)]. Adds offsets and grid position; returns (rows, outside)."""
+    period, halves = beat_grid(beats)
+    tol = max(ON_BEAT_S, 1.0 / fps)
+    rows, outside = [], 0
+    for kind, frame in sorted(events, key=lambda x: x[1]):
+        t = frame / fps
+        if not beats[0] - period / 4 <= t <= beats[-1] + period / 4:
+            outside += 1
+            continue
+        offset = float(t - beats[np.argmin(np.abs(beats - t))])
+        if abs(offset) <= tol + 1e-9:
+            grid = "1/4"
+        elif np.min(np.abs(halves - t)) <= tol + 1e-9:
+            grid = "1/8"
+        else:
+            grid = None
+        rows.append({"kind": kind, "time_s": round(t, 3), "frame": int(frame),
+                     "offset_ms": int(round(offset * 1000)), "offset_frames": round(offset * fps, 1), "grid": grid})
+    return rows, outside
+
+
+def chance_shares(beats, fps):
+    """Share of the timeline that lies on the 1/4 grid and on the 1/8 grid (which includes 1/4)."""
+    period, halves = beat_grid(beats)
+    tol = max(ON_BEAT_S, 1.0 / fps)
+    t = np.arange(beats[0] - period / 4, beats[-1] + period / 4, 0.002)
+
+    def near(points):
+        i = np.clip(np.searchsorted(points, t), 1, len(points) - 1)
+        return np.minimum(np.abs(t - points[i - 1]), np.abs(points[i] - t)) <= tol
+
+    on4 = near(beats)
+    return float(on4.mean()), float((on4 | near(halves)).mean())
+
+
+def summarize(rows, chance4, chance8, period, fps):
+    n = len(rows)
+    if not n:
+        return {"count": 0}
+    offsets = np.array([r["offset_ms"] for r in rows], float)
+    on4 = sum(r["grid"] == "1/4" for r in rows)
+    on8 = sum(r["grid"] is not None for r in rows)
+    # Early/late: only events that clearly belong to a beat (closer than a quarter period).
+    close = offsets[np.abs(offsets) <= period * 1000 / 4]
+    tendency, median_close = "too few events near a beat", None
+    if len(close):
+        median_close = float(np.median(close))
+    if len(close) >= 5:
+        early, late = int((close < 0).sum()), int((close > 0).sum())
+        majority, signs = max(early, late), early + late
+        p = min(1.0, 2.0 * binomial_tail(majority, signs, 0.5)) if signs else 1.0
+        if p < 0.05 and abs(median_close) >= 500.0 / fps:
+            tendency = "early" if median_close < 0 else "late"
+        else:
+            tendency = "no systematic tendency measured"
+    return {"count": n, "median_offset_ms": int(round(float(np.median(offsets)))),
+            "median_abs_offset_ms": int(round(float(np.median(np.abs(offsets))))),
+            "on_quarter": on4, "on_quarter_share": round(on4 / n, 3), "chance_quarter_share": round(chance4, 3),
+            "p_quarter": round(binomial_tail(on4, n, chance4), 4),
+            "on_eighth_grid": on8, "on_eighth_grid_share": round(on8 / n, 3), "chance_eighth_share": round(chance8, 3),
+            "p_eighth": round(binomial_tail(on8, n, chance8), 4),
+            "events_near_beat": int(len(close)),
+            "median_offset_near_beat_ms": None if median_close is None else int(round(median_close)),
+            "tendency": tendency}
+
+
+# ----------------------------------------------------------------------------
+# Putting it together
+# ----------------------------------------------------------------------------
+def load_anker(outdir, duration):
+    """anker.json of the same video, or None (with the reason)."""
+    path = os.path.join(outdir, "anker.json")
+    if not os.path.isfile(path):
+        return None, None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if abs(float(data["video"]["dauer"]) - duration) > 0.5:
+            return None, "anker.json ignored: its duration does not match this video"
+        return data, None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, "anker.json ignored: not readable"
+
+
+def analyse(video, outdir):
+    started = time.time()
+    if not os.path.isfile(video):
+        raise FileNotFoundError("Video file not found: %s" % video)
+    info = probe(video)
+    fps = info["fps"]
+    os.makedirs(outdir, exist_ok=True)
+
+    # Decode in a second thread: ffmpeg works while librosa imports and tracks.
+    box = {}
+
+    def decode():
+        try:
+            box["stats"] = read_frames(video, info["index"])
+        except Exception as exc:  # re-raised in the main thread
+            box["error"] = exc
+
+    worker = threading.Thread(target=decode)
+    worker.start()
+    notes = []
+    samples = read_audio(video) if info["has_audio"] else None
+    early_beats = None
+    if samples is not None and not os.path.isfile(os.path.join(outdir, "anker.json")):
+        early_beats = librosa_beats(samples)
+    worker.join()
+    if "error" in box:
+        raise box["error"]
+    s = box["stats"]
+    n = len(s["d1"])
+    duration = n / fps
+    if info["nominal_fps"] and abs(info["nominal_fps"] - fps) / fps > 0.01:
+        notes.append("Frame rate looks variable (average %.2f, nominal %.2f): times are frame index / average fps "
+                     "and may drift." % (fps, info["nominal_fps"]))
+
+    anker, problem = load_anker(outdir, duration)
+    if problem:
+        notes.append(problem)
+    flashes = find_flashes(s)
+    if anker is not None and isinstance(anker.get("schnitte"), list):
+        cuts = sorted({c for c in (int(round(float(t) * fps)) for t in anker["schnitte"]) if 0 < c < n})
+        cut_source = "anker.json"
+    else:
+        cuts = find_cuts(s, fps, flashes)
+        cut_source = "frame difference (motion.py)"
+
+    beats = np.array(((anker or {}).get("ton") or {}).get("beats") or [], float)
+    beat_source = "anker.json"
+    if len(beats) < 4:
+        beat_source = "librosa (motion.py)"
+        if early_beats is None and samples is not None:
+            early_beats = librosa_beats(samples)
+        beats = early_beats if early_beats is not None else np.array([])
+    shift = beat_shift(samples, beats)
+
+    held = s["cell"] < HELD_MAX
+    held[0] = False
+    e = energy_curve(s, cuts, flashes)
+    peaks, stops = motion_events(e, held, fps, cuts)
+    events = [("cut", c) for c in cuts] + [("motion peak", p) for p in peaks] + [("motion stop", j) for j in stops]
+
+    timing = None
+    if len(beats) >= 4:
+        beats = beats + shift
+        period, _ = beat_grid(beats)
+        rows, outside = time_events(events, beats, fps)
+        chance4, chance8 = chance_shares(beats, fps)
+        timing = {
+            "beat_source": beat_source, "beats": len(beats), "tempo_bpm": round(60.0 / period, 1),
+            "beat_interval_std_ms": int(round(float(np.std(np.diff(beats))) * 1000)),
+            "beat_shift_ms": int(round(shift * 1000)),
+            "tolerance_ms": int(round(max(ON_BEAT_S, 1.0 / fps) * 1000)),
+            "events_outside_beat_range": outside, "events": rows,
+            "summary": {name: summarize([r for r in rows if kind is None or r["kind"] == kind],
+                                        chance4, chance8, period, fps)
+                        for name, kind in (("all", None), ("cuts", "cut"), ("motion_peaks", "motion peak"),
+                                           ("motion_stops", "motion stop"))},
+        }
+    else:
+        notes.append("No usable beat (no audio or fewer than 4 beats): beat timing was not measured.")
+
+    min_still = max(2, int(round(STILL_S * fps)))
+    runs = held_runs(held)
+    result = {
+        "video": {"file": os.path.basename(video), "fps": round(fps, 3), "frames": n, "duration_s": round(duration, 3)},
+        "cuts": {"source": cut_source, "frames": cuts},
+        "timing": timing,
+        "cadence": {
+            "held_frames": int(held.sum()), "held_share": round(float(held.mean()), 3),
+            "stepped": find_cadence(held, fps, set(cuts)),
+            "stills": [{"start_s": round(a / fps, 3), "duration_s": round(length / fps, 3), "frames": length}
+                       for a, length in runs if length >= min_still],
+            "flashes": [{"time_s": round(f["frame"] / fps, 3), "frame": f["frame"], "frames": f["length"],
+                         "kind": f["kind"]} for f in flashes],
+            "speed_changes": speed_changes(e, held, fps, cuts),
+        },
+        "notes": notes,
+    }
+    result["runtime_s"] = round(time.time() - started, 2)
+    with open(os.path.join(outdir, "motion.json"), "w", encoding="utf-8") as fh:
+        json.dump(result, fh, ensure_ascii=False, indent=1)
+    with open(os.path.join(outdir, "motion.md"), "w", encoding="utf-8") as fh:
+        fh.write(report(result))
+    return result
+
+
+# ----------------------------------------------------------------------------
+# Report
+# ----------------------------------------------------------------------------
+def _table(head, rows):
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    lines += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows[:MAX_ROWS]]
+    if len(rows) > MAX_ROWS:
+        lines.append("")
+        lines.append("%d more rows in motion.json." % (len(rows) - MAX_ROWS))
+    return lines
+
+
+def report(result):
+    v, t, c = result["video"], result["timing"], result["cadence"]
+    out = ["## Motion timing", "",
+           "%s: %d frames, %.3f fps, %.2f s. Cuts: %d (%s)." % (
+               v["file"], v["frames"], v["fps"], v["duration_s"], len(result["cuts"]["frames"]),
+               result["cuts"]["source"]), ""]
+    out += ["- %s" % n for n in result["notes"]] + ([""] if result["notes"] else [])
+
+    out += ["### Timing to the beat", ""]
+    if t is None:
+        out += ["Not measured (see note above).", ""]
+    else:
+        out += ["Beats: %d from %s, about %.1f BPM (interval spread %d ms, common shift %+d ms to the audio attacks). "
+                "A beat is counted as 1/4. Positive offset = after the beat. \"On the grid\" = within %d ms."
+                % (t["beats"], t["beat_source"], t["tempo_bpm"], t["beat_interval_std_ms"], t["beat_shift_ms"],
+                   t["tolerance_ms"]),
+                "The beat tracker can be wrong (half or double tempo, off-beat phase); then these numbers are too.", ""]
+        rows = []
+        for key, label in (("all", "all events"), ("cuts", "cuts"), ("motion_peaks", "motion peaks"),
+                           ("motion_stops", "motion stops")):
+            m = t["summary"][key]
+            if not m["count"]:
+                continue
+            rows.append([label, m["count"], "%+d ms" % m["median_offset_ms"],
+                         "%d%% (chance %d%%, p=%.3f)" % (round(100 * m["on_quarter_share"]),
+                                                         round(100 * m["chance_quarter_share"]), m["p_quarter"]),
+                         "%d%% (chance %d%%, p=%.3f)" % (round(100 * m["on_eighth_grid_share"]),
+                                                         round(100 * m["chance_eighth_share"]), m["p_eighth"]),
+                         m["tendency"]])
+        if rows:
+            out += _table(["events", "n", "median offset", "on the beat (1/4)", "on the 1/8 grid", "early/late"], rows)
+            out += ["", "Chance = share of the timeline that counts as on the grid. p = probability of at least "
+                        "this many hits for randomly placed events; with few events it says little, and it is not "
+                        "corrected for testing several rows.", ""]
+            out += _table(["time", "event", "offset ms", "offset frames", "grid"],
+                          [["%.3f" % r["time_s"], r["kind"], "%+d" % r["offset_ms"], "%+.1f" % r["offset_frames"],
+                            r["grid"] or "-"] for r in t["events"]])
+        else:
+            out += ["No cuts, motion peaks or stops within the beat range."]
+        if t["events_outside_beat_range"]:
+            out += ["", "%d events lie before the first or after the last beat and are left out."
+                    % t["events_outside_beat_range"]]
+        out += [""]
+
+    out += ["### Frame cadence", "",
+            "Held frames (no visible change to the previous one): %d of %d (%d%%)."
+            % (c["held_frames"], v["frames"], round(100 * c["held_share"])), ""]
+    if c["stepped"]:
+        out += ["New picture only every k-th frame (\"on 2s/3s/4s\"):", ""]
+        out += _table(["from", "to", "on", "new pictures/s"],
+                      [["%.3f" % x["start_s"], "%.3f" % x["end_s"], "%ds" % x["on"], x["new_pictures_per_s"]]
+                       for x in c["stepped"]]) + [""]
+    else:
+        out += ["No regular on-2s/3s/4s stretch found.", ""]
+    if c["stills"]:
+        out += ["Still stretches from %.1f s (freeze frame or a static picture, not told apart):" % STILL_S, ""]
+        out += _table(["from", "length"], [["%.3f" % x["start_s"], "%.2f s" % x["duration_s"]] for x in c["stills"]])
+        out += [""]
+    if c["flashes"]:
+        out += ["Flash frames (1-2 frames much brighter than or different from both sides):", ""]
+        out += _table(["time", "frames", "kind"],
+                      [["%.3f" % x["time_s"], x["frames"], x["kind"]] for x in c["flashes"]]) + [""]
+    else:
+        out += ["No flash frames found.", ""]
+    if c["speed_changes"]:
+        out += ["Jumps in motion energy within a shot (a speed ramp does this, but so does an element entering or "
+                "leaving; check the frames):", ""]
+        out += _table(["time", "energy after / before"],
+                      [["%.3f" % x["time_s"], "x%.2f" % x["factor"]] for x in c["speed_changes"]]) + [""]
+    else:
+        out += ["No sudden jump in motion energy found.", ""]
+    out += ["Limits: measured on a 128x128 gray copy, so very small or very slow changes can count as held, and "
+            "film grain or heavy compression noise can hide held frames."]
+    return "\n".join(out) + "\n"
+
+
+def main(argv):
+    if len(argv) != 3 or argv[1].startswith("--"):
+        print("Usage: python motion.py <video> <outdir>", file=sys.stderr)
+        return 2
+    problem = ffmpeg_problem()
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
+    try:
+        d = analyse(argv[1], argv[2])
+    except Exception as exc:
+        print("Error: %s" % exc, file=sys.stderr)
+        return 1
+    print("Done in %.2f s -> %s" % (d["runtime_s"], os.path.join(argv[2], "motion.md")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
