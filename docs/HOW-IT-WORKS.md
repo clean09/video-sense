@@ -39,7 +39,7 @@ An AI agent cannot play a video. video-sense measures the video on your computer
 3. The tool downloads the video and, if there are any, the platform's subtitles, song and description.
 4. It checks the cache. A video it has not seen is measured on your computer; a 25-second reel took about 55 seconds on the development PC (Windows, speech recognition, hidden-shape search and on-screen text included, without the optional video model).
 5. It writes the images and `bericht.md`.
-6. The agent reads "At a glance", for example "Where to look first: 0:08.9 music entry/drop with a cut", and opens exactly that picture, then the overview and the frame strips.
+6. The agent reads "At a glance", for example "Where to look first: 0:09.0 strongest motion peak (scene 7)", and opens exactly that picture, then the overview and the frame strips.
 7. It tells you what the video is like, and keeps apart what was measured, what it recognised and what it thinks.
 8. Ask about the same video again and the measurement is reused.
 
