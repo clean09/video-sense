@@ -796,6 +796,8 @@ def _schriftzug(text, laenge=80):
 def text_zeilen(text, ordner, fehlt=False):
     """Section 'On-screen text': the most important lines of text.md; text.md has all of them.
     Subtitle lines of one speaker are one entry with a time range."""
+    if fehlt == "failed":
+        return ["", "## On-screen text", "", "On-screen text: not measured (reading failed, see the console output)"]
     if fehlt:
         return ["", "## On-screen text", "", "On-screen text: not measured (install requirements-ocr.txt)"]
     if not text:
@@ -1207,6 +1209,7 @@ def _messen(a, video, ordner, t0):
         except Exception as e:
             print(f"Note: reading on-screen text failed: {e}", file=sys.stderr)
             ausfaelle.append("on-screen text")
+            ohne_texterkennung = "failed"      # the report says so; a failed run is never cached
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)

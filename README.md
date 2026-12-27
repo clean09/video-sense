@@ -10,7 +10,7 @@
 
 *A generated 12-second clip at a glance. Top: one frame every 0.5 s, a red edge marks the first frame after a cut. Bottom: the middle column of every frame side by side. The frame grid makes the circle look still; the time slice shows it pulsing twice a second, on the beat.*
 
-Three lines from the report on that clip (the report is still in German):
+Three lines from the report on that clip (parts of the report are still German):
 
 ```text
 - Schnitte: 3, Rhythmus **mittel** (Szene im Mittel 3.0 s, kuerzeste 3.0 s, laengste 3.0 s)
