@@ -54,6 +54,12 @@ python scripts/run.py <video file or link> --nur-anker
 
 `setup.py` creates `.venv`, installs `requirements.txt` and checks for ffmpeg, yt-dlp and Ollama. `run.py` is the single command on every OS; extra modes: `run.py bewegung ...` (hidden shapes), `run.py echt ...`, `run.py test`. Set `VIDEO_SENSE_OUT` to change the output folder.
 
+Export cuts and beats of a finished analysis as a CSV table (columns `type`, `seconds`, `frame`):
+
+```
+python scripts/export.py <output folder> --format csv
+```
+
 ## What it measures
 
 - **Cuts and rhythm:** scenes, cut intervals, a motion curve as the video's "pulse" (`anker.py`, `erleben.py`)
