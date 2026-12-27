@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
-"""musik.py - Musikanalyse (optional) und Vergleich von Bild und Musik.
+"""musik.py - music analysis (optional) and comparison of picture and music.
 
-Nutzt den Analyse-Kern aus hoerbild/ (Abschnitte, Hoehepunkt, Tonart, Stimmung, Gesang) auf dem Ton, den
-anker.py ohnehin schon herausgeloest hat, und setzt Schnitte und Bewegungskurve dazu in Beziehung.
+Uses the analysis core in hoerbild/ (sections, peak, key, mood, vocals) on the audio that anker.py has already
+extracted, and relates cuts and the motion curve to it.
 
-Ablauf:
-  1. messe(wav, dauer)                          -> kompaktes dict oder None (+ Hinweis)
-  2. vergleiche(musik, schnitte, energie, hz, dauer) -> Schnitte und Bewegung je Abschnitt, Schnitte an Abschnittsgrenzen
-                                                     gegen Zufall, Bewegungsspitze gegen Hoehepunkt
-  3. analysiere(...)                            -> (dict | None, Hinweis): beides zusammen, bricht nie ab
+Flow:
+  1. messe(wav, dauer)                          -> compact dict or None (+ note)
+  2. vergleiche(musik, schnitte, energie, hz, dauer) -> cuts and motion per section, cuts at section boundaries
+                                                     against chance, motion peak against musical peak
+  3. analysiere(...)                            -> (dict | None, note): both together, never aborts
 
-Es steht nur da, was gemessen wurde. Ohne Abstand zum Zufall heisst es "kein klarer Zusammenhang", bei zu wenig Daten
-"zu wenig Daten". Der Zufallsvergleich folgt tonbild.py: Schnittzeiten zyklisch verschieben, Treffer neu zaehlen.
+Only what was measured is reported. Without distance to chance the verdict is "no clear link", with too little data
+"not enough data". The chance comparison follows tonbild.py: shift the cut times cyclically, count the hits again.
+The verdicts and turning-point types stored in the result stay German (schema 2 will rename them); VERDICTS and
+TYPES translate them for the report.
 """
 import sys
 
@@ -19,47 +21,60 @@ import numpy as np
 
 from erleben import zeit as _zeit
 
-# ---------------------------------------------------------------- Konstanten
-MAX_DAUER_S = 300           # laengere Tonspuren: nur die ersten 5 Minuten (Laufzeit)
-MIN_DAUER_S = 5.0           # kuerzer: keine Musikanalyse
-STUMM_SCHWELLE = 0.003      # groesster Betrag im Signal darunter: praktisch kein Ton (wie tonbild.py)
-KURZ_S = 30.0               # unter dieser Dauer ist Tonart/Akkord besonders unsicher
-GRENZ_TOL_S = 0.25          # Schnitt "an der Grenze": naeher als ein Schlag + 0,1 s (Grenzen rasten auf Schlaege ein), mind. 0,25 s ...
-GRENZ_TOL_MAX_S = 0.75      # ... und hoechstens 0,75 s; der Zufallsvergleich rechnet mit derselben Toleranz
-N_ZUFALL = 300              # zyklische Verschiebungen
+# ---------------------------------------------------------------- Constants
+MAX_DAUER_S = 300           # longer audio tracks: only the first 5 minutes (runtime)
+MIN_DAUER_S = 5.0           # shorter: no music analysis
+STUMM_SCHWELLE = 0.003      # largest absolute sample below this: practically no sound (as in tonbild.py)
+KURZ_S = 30.0               # below this duration key/chords are especially uncertain
+GRENZ_TOL_S = 0.25          # cut "at the boundary": closer than one beat + 0.1 s (boundaries snap to beats), at least 0.25 s ...
+GRENZ_TOL_MAX_S = 0.75      # ... and at most 0.75 s; the chance comparison uses the same tolerance
+N_ZUFALL = 300              # cyclic shifts
 MIN_SHIFT_S = 1.0
-MIN_SCHNITTE = 6            # darunter: zu wenig Daten
-MIN_ABSCHNITTE = 3          # mindestens 2 innere Grenzen
-MIN_SPANNE_DB = 3.0         # Hoehepunkt nur, wenn laut und leise sich um mind. 3 dB unterscheiden
+MIN_SCHNITTE = 6            # below this: not enough data
+MIN_ABSCHNITTE = 3          # at least 2 inner boundaries
+MIN_SPANNE_DB = 3.0         # a peak only if loud and quiet differ by at least 3 dB
 
-# Zuverlaessigkeit der Musik (festgelegt vor der Auswertung an echten Videos)
-SPRACHE_ANTEIL = 0.5        # Transkript deckt mind. 50 % der Dauer ab ...
-PULS_SPRACHE = 0.30         # ... und der Puls ist schwach (Pulsklarheit < 0,30)
-GESANG_ANTEIL = 0.60        # Stimme in mind. 60 % der Zeit ...
-PULS_GESANG = 0.15          # ... ohne klaren Puls (Sprechen, Rap ohne Beat)
-PULS_KEIN = 0.15            # ohne Puls und ...
-OHNE_AKKORD = 0.90          # ... mit fast ohne erkennbaren Akkord: Rauschen oder Geraeusche
-TON_KORR = 0.50             # Tonart sicher: Korrelation >= 0,5 ...
-TON_ABSTAND = 0.10          # ... und Abstand zur zweitbesten Tonart >= 0,10 ...
+# Reliability of the music (fixed before evaluating real videos)
+SPRACHE_ANTEIL = 0.5        # transcript covers at least 50 % of the duration ...
+PULS_SPRACHE = 0.30         # ... and the pulse is weak (pulse clarity < 0.30)
+GESANG_ANTEIL = 0.60        # voice at least 60 % of the time ...
+PULS_GESANG = 0.15          # ... without a clear pulse (speech, rap without a beat)
+PULS_KEIN = 0.15            # no pulse and ...
+OHNE_AKKORD = 0.90          # ... almost no recognisable chord: noise or sound effects
+TON_KORR = 0.50             # key is solid: correlation >= 0.5 ...
+TON_ABSTAND = 0.10          # ... and margin to the second-best key >= 0.10 ...
 
-# Schwellen der Einschaetzung "Schnitte an Abschnittsgrenzen" (wie tonbild.py: Abstand zum Zufall in Anteilspunkten)
-GRENZ_ANTEIL = 0.30         # mind. 30 % der Schnitte an einer Grenze (und mind. 2 Treffer)
-GRENZ_D = 0.25              # und mind. 25 Punkte ueber Zufall
-GRENZ_Z = 3.0               # und z >= 3 (Streuung mind. 0,02)
-KORR_MIN = 0.30             # Bewegung und Lautstaerke: Korrelation mind. 0,30 ...
-KORR_Z = 3.0                # ... und z >= 3 gegen zyklisch verschobene Kurve
+# Thresholds of the verdict "cuts at section boundaries" (as in tonbild.py: distance to chance in share points)
+GRENZ_ANTEIL = 0.30         # at least 30 % of the cuts at a boundary (and at least 2 hits)
+GRENZ_D = 0.25              # and at least 25 points above chance
+GRENZ_Z = 3.0               # and z >= 3 (spread at least 0.02)
+KORR_MIN = 0.30             # motion and loudness: correlation at least 0.30 ...
+KORR_Z = 3.0                # ... and z >= 3 against the cyclically shifted curve
+
+
+# Display text for stored values (the values themselves stay German)
+VERDICTS = {"bezogen": "linked", "kein klarer Zusammenhang": "no clear link", "zu wenig Daten": "not enough data",
+            "gleichlaufend": "moving together", "gegenlaeufig": "moving in opposite directions",
+            "faellt zusammen": "coincides", "faellt nicht zusammen": "does not coincide"}
+TYPES = {"Abschnittswechsel": "section change", "Einsatz/Drop": "entry/drop", "Break/Rückzug": "break",
+         "Stille": "silence", "Akzent": "accent"}
+NOTES = {"aus (--ohne-musik)": "off (--ohne-musik)", "Musikanalyse fehlgeschlagen": "music analysis failed"}  # set in anker.py
+
+
+def _types(typ):
+    return " + ".join(TYPES.get(t, t) for t in str(typ).split(" + "))
 
 
 def schwellen_text():
-    return ("Schnitte an Grenzen: >= 30 % der Schnitte (mind. 2) innerhalb eines Schlags + 0,1 s (0,25 bis 0,75 s), mind. 25 Punkte ueber Zufall und z >= 3; "
-            "sonst kein klarer Zusammenhang; unter 6 Schnitten oder 3 Abschnitten zu wenig Daten")
+    return ("Cuts at boundaries: >= 30 % of the cuts (at least 2) within one beat + 0.1 s (0.25 to 0.75 s), at least 25 points above chance and z >= 3; "
+            "otherwise no clear link; under 6 cuts or 3 sections not enough data")
 
 
 def _r(x, n=2):
     return None if x is None or not np.isfinite(x) else round(float(x), n)
 
 
-# ---------------------------------------------------------------- Messen
+# ---------------------------------------------------------------- Measure
 def _stumm(wav):
     import soundfile as sf
     y, _sr = sf.read(wav, dtype="float32", always_2d=True)
@@ -67,26 +82,26 @@ def _stumm(wav):
 
 
 def messe(wav, sprache=None):
-    """Gibt (musik, hinweis). musik = kompaktes dict oder None. Wirft nie.
-    sprache: Liste {start, ende, text} aus dem Transkript (oder None / leer)."""
+    """Returns (musik, note). musik = compact dict or None. Never raises.
+    sprache: list of {start, ende, text} from the transcript (or None / empty)."""
     from pathlib import Path
     try:
         if not wav:
-            return None, "kein Ton"
+            return None, "no audio"
         stumm, dauer = _stumm(wav)
         if stumm:
-            return None, "Tonspur praktisch stumm"
+            return None, "audio track practically silent"
         if dauer < MIN_DAUER_S:
-            return None, "Ton zu kurz (unter %.0f s)" % MIN_DAUER_S
+            return None, "audio too short (under %.0f s)" % MIN_DAUER_S
         from hoerbild import psychoacoustics as pa, semantics as se
         cfg = pa.FeatureConfig(max_duration=float(MAX_DAUER_S))
         b = se.build_report(pa.extract_features(Path(wav), cfg), cfg)
         musik = _kompakt(b, min(dauer, MAX_DAUER_S), sprache)
         musik["ton_dauer_s"] = _r(dauer, 1)
         return musik, None
-    except Exception as e:  # nie die Analyse abbrechen
-        print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
-        return None, "Musikanalyse fehlgeschlagen (%s)" % type(e).__name__
+    except Exception as e:  # never abort the analysis
+        print("Warning: music analysis failed: %s" % e, file=sys.stderr)
+        return None, "music analysis failed (%s)" % type(e).__name__
 
 
 def _kompakt(b, dauer, sprache):
@@ -119,20 +134,20 @@ def _kompakt(b, dauer, sprache):
                  "pegel_db": abschnitte[k]["pegel_db"], "spanne_db": _r(spanne, 1),
                  "aussagekraeftig": bool(spanne >= MIN_SPANNE_DB),
                  "hinweis": None if spanne >= MIN_SPANNE_DB else
-                 "Abschnitte unterscheiden sich um weniger als %.0f dB: kein echter Hoehepunkt" % MIN_SPANNE_DB}
+                 "sections differ by less than %.0f dB: no real peak" % MIN_SPANNE_DB}
     ku = b.get("kurven") or {}
 
-    # --- Zuverlaessigkeit
+    # --- reliability
     gruende = []
     sprach_anteil = None
     if sprache:
         sprach_anteil = min(1.0, sum(max(0.0, s["ende"] - s["start"]) for s in sprache) / max(dauer, 1e-6))
     if puls is not None and sprach_anteil is not None and sprach_anteil >= SPRACHE_ANTEIL and puls < PULS_SPRACHE:
-        gruende.append("Ton ist ueberwiegend Sprache (Transkript deckt %d %% ab, Puls schwach)" % round(100 * sprach_anteil))
+        gruende.append("audio is mostly speech (transcript covers %d %%, weak pulse)" % round(100 * sprach_anteil))
     if puls is not None and gesangsanteil is not None and gesangsanteil >= GESANG_ANTEIL and puls < PULS_GESANG:
-        gruende.append("Stimme dominiert (%d %% der Zeit) ohne klaren Puls: vermutlich Sprechen oder Sprechgesang" % round(100 * gesangsanteil))
+        gruende.append("voice dominates (%d %% of the time) without a clear pulse: probably speech or spoken-word vocals" % round(100 * gesangsanteil))
     if puls is not None and akk_ohne is not None and puls < PULS_KEIN and akk_ohne >= OHNE_AKKORD and not gruende:
-        gruende.append("kein erkennbarer Puls und fast kein Akkord: Rauschen oder Geraeusche statt Musik")
+        gruende.append("no recognisable pulse and hardly any chord: noise or sound effects rather than music")
     zuverlaessig = not gruende
 
     korr = ta.get("korrelation")
@@ -140,14 +155,14 @@ def _kompakt(b, dauer, sprache):
     sicher = bool(korr is not None and korr >= TON_KORR and (abst is None or abst >= TON_ABSTAND))
     ton_hinweis = []
     if korr is None or korr < TON_KORR:
-        ton_hinweis.append("Korrelation mit dem Tonartprofil unter %.1f" % TON_KORR)
+        ton_hinweis.append("correlation with the key profile below %.1f" % TON_KORR)
     elif abst is not None and abst < TON_ABSTAND:
-        ton_hinweis.append("zweitbeste Tonart liegt nur %.2f dahinter" % abst)
+        ton_hinweis.append("second-best key is only %.2f behind" % abst)
     if dauer < KURZ_S:
-        ton_hinweis.append("Ausschnitt unter %d s: Tonart und Akkorde sind auf so kurzer Strecke immer unsicher" % KURZ_S)
+        ton_hinweis.append("clip under %d s: key and chords are always uncertain over such a short stretch" % KURZ_S)
         sicher = False
     if not zuverlaessig:
-        ton_hinweis.append("Musik insgesamt unzuverlaessig")
+        ton_hinweis.append("music unreliable overall")
         sicher = False
     em = m.get("emotionale_gesamtwirkung") or {}
     stimme = None
@@ -176,7 +191,7 @@ def _kompakt(b, dauer, sprache):
     }
 
 
-# ---------------------------------------------------------------- Vergleich
+# ---------------------------------------------------------------- Compare
 def _toleranz(bpm):
     return float(np.clip(60.0 / bpm + 0.1, GRENZ_TOL_S, GRENZ_TOL_MAX_S)) if bpm else GRENZ_TOL_S
 
@@ -190,7 +205,7 @@ def _an_grenze(schnitte, grenzen, tol=GRENZ_TOL_S):
 
 
 def _auf_raster(energie, hz, aufl, n):
-    """Mittelt die Bewegungskurve (hz) auf das Raster der Lautheitskurve (aufl Sekunden, n Werte)."""
+    """Averages the motion curve (hz) onto the grid of the loudness curve (aufl seconds, n values)."""
     e = np.asarray(energie, float)
     t = (np.arange(len(e)) + 0.5) / hz
     idx = np.minimum((t / aufl).astype(int), n - 1)
@@ -208,7 +223,7 @@ def _korr(a, b):
 
 
 def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
-    """Bild gegen Musik. schnitte: Zeiten in s, energie: Bewegungskurve (hz Werte/s), dauer: Videodauer in s."""
+    """Picture against music. schnitte: times in s, energie: motion curve (hz values/s), dauer: video duration in s."""
     schnitte = [float(t) for t in schnitte]
     energie = np.asarray(energie if energie is not None else [], float)
     ab = musik["abschnitte"]
@@ -217,7 +232,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
     energie = energie[:int(np.ceil(T * hz))]
     res = {"schwellen": schwellen_text(), "abschnitte": [], "grenzen": None, "bewegung_lautstaerke": None,
            "spitze_hoehepunkt": None}
-    # --- je Abschnitt
+    # --- per section
     for a in ab:
         a0, a1 = a["start"], min(a["ende"], T)
         d = max(a1 - a0, 1e-6)
@@ -226,7 +241,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
         bw = float(energie[i0:i1].mean()) if len(energie) > i0 else None
         res["abschnitte"].append({"nr": a["nr"], "start": a["start"], "ende": _r(a1), "pegel_db": a["pegel_db"],
                                   "schnitte": n_c, "schnitte_pro_10s": _r(n_c / d * 10.0), "bewegung_mittel": _r(bw, 3)})
-    # --- Schnitte an Abschnittsgrenzen gegen Zufall
+    # --- cuts at section boundaries against chance
     grenzen = [a["start"] for a in ab[1:] if a["start"] < T - GRENZ_TOL_S]
     n_s = len(schnitte)
     tol = _toleranz(musik.get("tempo_bpm"))
@@ -234,11 +249,11 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
          "einschaetzung": "zu wenig Daten", "grund": None}
     res["grenzen"] = g
     if n_s < MIN_SCHNITTE:
-        g["grund"] = "nur %d Schnitte, ab %d wird gerechnet" % (n_s, MIN_SCHNITTE)
+        g["grund"] = "only %d cuts, computed from %d" % (n_s, MIN_SCHNITTE)
     elif len(ab) < MIN_ABSCHNITTE or len(grenzen) < MIN_ABSCHNITTE - 1:
-        g["grund"] = "nur %d Abschnitt(e) in der Musik, ab %d wird gerechnet" % (len(ab), MIN_ABSCHNITTE)
+        g["grund"] = "only %d section(s) in the music, computed from %d" % (len(ab), MIN_ABSCHNITTE)
     elif T < 2 * MIN_SHIFT_S + 1.0:
-        g["grund"] = "Video zu kurz"
+        g["grund"] = "video too short"
     else:
         tr = _an_grenze(schnitte, grenzen, tol)
         anteil = float(tr.mean())
@@ -255,7 +270,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
             g["einschaetzung"] = "bezogen"
         else:
             g["einschaetzung"] = "kein klarer Zusammenhang"
-    # --- Bewegung gegen Lautstaerke (Kurven, Zufall durch zyklisches Verschieben)
+    # --- motion against loudness (curves, chance via cyclic shifting)
     lk = np.asarray(musik["energie"]["lautheit_dbfs"], float)
     aufl = float(musik["energie"]["aufloesung_s"] or 1.0)
     bl = {"korrelation": None, "z": None, "einschaetzung": "zu wenig Daten"}
@@ -274,7 +289,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
             bl["einschaetzung"] = ("gleichlaufend" if k >= KORR_MIN and z >= KORR_Z else
                                    "gegenlaeufig" if k <= -KORR_MIN and z <= -KORR_Z else "kein klarer Zusammenhang")
     res["wendepunkte"] = wendepunkte(musik, schnitte, T)
-    # --- Bewegungsspitze gegen Hoehepunkt
+    # --- motion peak against musical peak
     h = musik.get("hoehepunkt")
     sp = {"einschaetzung": "zu wenig Daten"}
     res["spitze_hoehepunkt"] = sp
@@ -287,7 +302,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
         sp.update({"spitze_s": _r(tp), "hoehepunkt": [h["start"], _r(h1)], "anteil_der_dauer": _r((h1 - h0) / T, 3),
                    "einschaetzung": "faellt zusammen" if drin else "faellt nicht zusammen"})
     elif h and not h.get("aussagekraeftig"):
-        sp["grund"] = "kein echter musikalischer Hoehepunkt"
+        sp["grund"] = "no real musical peak"
     return res
 
 
@@ -295,14 +310,14 @@ WENDE_TYPEN = ("Einsatz/Drop", "Break/Rückzug")
 
 
 def wendepunkte(musik, schnitte, T):
-    """Jeder musikalische Wendepunkt einzeln (Abschnittsgrenze, Einsatz/Drop, Break) mit dem naechsten Schnitt.
-    Rechnet auch bei kurzen Reels, wo der Zufallsvergleich der Grenzen zu wenig Daten hat. Zufall: Anteil der Dauer,
-    der innerhalb der Toleranz um irgendeinen Schnitt liegt (so oft traefe eine beliebige Stelle einen Schnitt)."""
+    """Every musical turning point on its own (section boundary, entry/drop, break) with the nearest cut.
+    Also works for short reels where the chance comparison of the boundaries has too little data. Chance: share of the
+    duration that lies within the tolerance of any cut (how often an arbitrary moment would hit a cut)."""
     tol = _toleranz(musik.get("tempo_bpm"))
     punkte = [(a["start"], "Abschnittswechsel") for a in musik["abschnitte"][1:]]
     punkte += [(e["zeit_s"], e["typ"]) for e in musik.get("ereignisse") or [] if e.get("typ") in WENDE_TYPEN]
     punkte = sorted((float(t), typ) for t, typ in punkte if t is not None and tol <= t < T - tol)
-    zusammen = []                                   # Abschnittswechsel und Einsatz an fast gleicher Stelle: eine Stelle
+    zusammen = []                                   # section change and entry at almost the same spot: one spot
     for t, typ in punkte:
         if zusammen and t - zusammen[-1]["zeit_s"] <= tol:
             zusammen[-1]["typ"] += " + " + typ
@@ -322,103 +337,103 @@ def wendepunkte(musik, schnitte, T):
             "treffer": int(sum(p["treffer"] for p in zusammen))}
 
 
-# ---------------------------------------------------------------- Gesamt
+# ---------------------------------------------------------------- Total
 def analysiere(wav, schnitte, energie, hz, dauer, sprache=None):
-    """Gibt (musik, hinweis). musik["vergleich"] ist der Bild-Musik-Vergleich (None, wenn die Musik unzuverlaessig ist).
-    Wirft nie; ohne verwertbaren Ton (None, kurzer Hinweis)."""
+    """Returns (musik, note). musik["vergleich"] is the picture-music comparison (None if the music is unreliable).
+    Never raises; without usable audio (None, short note)."""
     musik, hinweis = messe(wav, sprache)
     if musik is None:
         return None, hinweis
     try:
         musik["vergleich"] = vergleiche(musik, schnitte, energie, hz, dauer) if musik["zuverlaessig"] else None
     except Exception as e:
-        print("Warnung: Vergleich von Bild und Musik fehlgeschlagen: %s" % e, file=sys.stderr)
+        print("Warning: comparing picture and music failed: %s" % e, file=sys.stderr)
         musik["vergleich"] = None
     return musik, None
 
 
 def bericht_zeilen(musik, hinweis=None):
-    """Zeilen fuer bericht.md (Abschnitt 'Musik'). musik None -> nur Hinweis."""
+    """Lines for bericht.md (section 'Musik'). musik None -> note only."""
     if musik is None:
-        return ["- Musik: nicht ausgewertet (%s)" % (hinweis or "keine Angabe")]
+        return ["- Music: not analysed (%s)" % (NOTES.get(hinweis, hinweis) or "no reason given")]
     z = []
     ab = musik["abschnitte"]
-    z.append("- Musikanalyse (hoerbild): %s BPM, Pulsklarheit %s (0 = kein Puls, 1 = klar)" % (musik.get("tempo_bpm"), musik.get("pulsklarheit")))
+    z.append("- Music analysis (hoerbild): %s BPM, pulse clarity %s (0 = no pulse, 1 = clear)" % (musik.get("tempo_bpm"), musik.get("pulsklarheit")))
     if (musik.get("ton_dauer_s") or 0) > MAX_DAUER_S:
-        z.append("- Nur die ersten 5 Minuten der Musik wurden analysiert (Tonspur %s s)." % musik["ton_dauer_s"])
+        z.append("- Only the first 5 minutes of the music were analysed (audio track %s s)." % musik["ton_dauer_s"])
     if not musik["zuverlaessig"]:
-        z.append("- **Achtung, Musik unzuverlaessig:** " + "; ".join(musik["gruende_unzuverlaessig"])
-                 + ". Deshalb keine Aussagen zu Abschnitten, Hoehepunkt, Tonart, Stimmung und kein Vergleich mit dem Bild (Rohdaten stehen in anker.json).")
+        z.append("- **Warning, music unreliable:** " + "; ".join(musik["gruende_unzuverlaessig"])
+                 + ". Therefore no statements about sections, peak, key or mood and no comparison with the picture (raw data is in anker.json).")
         g = musik.get("gesang")
         if g:
-            z.append("- Stimme: in %s %% der Zeit" % round(100 * (g["anteil"] or 0)))
+            z.append("- Voice: %s %% of the time" % round(100 * (g["anteil"] or 0)))
         return z
-    z.append("- Abschnitte (%d, aus Klang und Harmonie, nicht aus dem Bild): " % len(ab)
+    z.append("- Sections (%d, from sound and harmony, not from the picture): " % len(ab)
              + "; ".join("%s-%s %s%s, %s dB" % (_zeit(a["start"]), _zeit(a["ende"]), a["label"] or "?",
                                               (" (" + a["rolle"] + ")") if a.get("rolle") else "", a["pegel_db"]) for a in ab))
     h = musik.get("hoehepunkt")
     if h:
-        z.append("- Hoehepunkt: Abschnitt %d (%s-%s), %s dB, Spanne laut-leise %s dB" % (
+        z.append("- Peak: section %d (%s-%s), %s dB, loud-quiet range %s dB" % (
             h["abschnitt"], _zeit(h["start"]), _zeit(h["ende"]), h["pegel_db"], h["spanne_db"])
-            if h["aussagekraeftig"] else "- Hoehepunkt: keiner (%s)" % h["hinweis"])
+            if h["aussagekraeftig"] else "- Peak: none (%s)" % h["hinweis"])
     e = musik["energie"]
     if e.get("verlauf"):
-        z.append("- Lautstaerkeverlauf: %s" % e["verlauf"])
+        z.append("- Loudness over time: %s" % e["verlauf"])
     t = musik["tonart"]
-    z.append("- Tonart %s, Korrelation %s (Einstufung des Kerns: %s): **%s**%s" % (
-        t["name"], t["korrelation"], t["sicherheit"], "eher sicher" if t["sicher"] else "unsicher, nicht darauf verlassen",
+    z.append("- Key %s, correlation %s (core rating: %s): **%s**%s" % (
+        t["name"], t["korrelation"], t["sicherheit"], "fairly solid" if t["sicher"] else "uncertain, do not rely on it",
         "" if t["sicher"] else " (" + t["hinweis"] + ")"))
     s = musik["stimmung"]
     if s.get("stimmung"):
-        z.append("- Stimmung (nur aus Klang geschaetzt, nicht aus dem Bild): %s (Erregung %s, Valenz %s)" % (s["stimmung"], s["erregung"], s["valenz"]))
+        z.append("- Mood (estimated from sound only, not from the picture): %s (arousal %s, valence %s)" % (s["stimmung"], s["erregung"], s["valenz"]))
     g = musik.get("gesang")
     if g:
-        z.append("- Stimme: in %s %% der Zeit, %s" % (round(100 * (g["anteil"] or 0)), g.get("stil") or g.get("vortrag") or "?"))
+        z.append("- Voice: %s %% of the time, %s" % (round(100 * (g["anteil"] or 0)), g.get("stil") or g.get("vortrag") or "?"))
     if musik.get("ereignisse"):
-        z.append("- Auffaellige Stellen: " + "; ".join("%s %s" % (_zeit(x["zeit_s"]), x["typ"]) for x in musik["ereignisse"]))
+        z.append("- Notable spots: " + "; ".join("%s %s" % (_zeit(x["zeit_s"]), _types(x["typ"])) for x in musik["ereignisse"]))
     v = musik.get("vergleich")
     if v:
-        z += ["", "Bild und Musik:", "", "| Abschnitt | Zeit | Pegel | Schnitte | pro 10 s | Bewegung |", "|---|---|---|---|---|---|"]
+        z += ["", "Picture and music:", "", "| Section | Time | Level | Cuts | per 10 s | Motion |", "|---|---|---|---|---|---|"]
         for a in v["abschnitte"]:
             z.append("| %d | %s-%s | %s dB | %d | %s | %s |" % (a["nr"], _zeit(a["start"]), _zeit(a["ende"]), a["pegel_db"],
                                                             a["schnitte"], a["schnitte_pro_10s"], a["bewegung_mittel"]))
         g = v["grenzen"]
         if g["einschaetzung"] == "zu wenig Daten":
             z.append("")
-            z.append("- Schnitte an Abschnittsgrenzen: zu wenig Daten, %s" % g["grund"])
+            z.append("- Cuts at section boundaries: not enough data, %s" % g["grund"])
         else:
             z.append("")
-            z.append("- Schnitte an Abschnittsgrenzen: **%s** - %d von %d Schnitten liegen innerhalb %.2f s einer der %d Grenzen (%d %%), "
-                     "Zufall waeren %d %% (z = %s)" % (g["einschaetzung"], g["treffer"], g["schnitte"], g["toleranz_s"], g["grenzen"],
+            z.append("- Cuts at section boundaries: **%s** - %d of %d cuts lie within %.2f s of one of the %d boundaries (%d %%), "
+                     "chance would be %d %% (z = %s)" % (VERDICTS[g["einschaetzung"]], g["treffer"], g["schnitte"], g["toleranz_s"], g["grenzen"],
                                                       round(100 * g["anteil"]), round(100 * g["zufall_anteil"]), g["z"]))
         w = v.get("wendepunkte")
         if w and w["punkte"]:
             teile = []
             for p in w["punkte"]:
                 if p["schnitt_s"] is None:
-                    teile.append("%s %s: kein Schnitt" % (_zeit(p["zeit_s"]), p["typ"]))
+                    teile.append("%s %s: no cut" % (_zeit(p["zeit_s"]), _types(p["typ"])))
                 else:
-                    teile.append("%s %s: %s (naechster Schnitt %s, %+.2f s)" % (
-                        _zeit(p["zeit_s"]), p["typ"], "**Schnitt**" if p["treffer"] else "kein Schnitt",
+                    teile.append("%s %s: %s (nearest cut %s, %+.2f s)" % (
+                        _zeit(p["zeit_s"]), _types(p["typ"]), "**cut**" if p["treffer"] else "no cut",
                         _zeit(p["schnitt_s"]), p["abstand_s"]))
-            z.append("- Musikalische Wendepunkte einzeln (Schnitt zaehlt innerhalb %.2f s): %s" % (w["toleranz_s"], "; ".join(teile)))
-            z.append("  - %d von %d getroffen. Bei dieser Schnittdichte laege an %d %% aller Stellen zufaellig ein Schnitt so nah; "
-                     "erst deutlich mehr Treffer als das spricht fuer Absicht, einzelne Treffer beweisen nichts" % (
+            z.append("- Musical turning points one by one (a cut counts within %.2f s): %s" % (w["toleranz_s"], "; ".join(teile)))
+            z.append("  - %d of %d hit. At this cut density %d %% of all moments would have a cut that close by chance; "
+                     "only clearly more hits than that suggest intent, single hits prove nothing" % (
                          w["treffer"], len(w["punkte"]), round(100 * w["zufall_anteil"])))
         elif w:
-            z.append("- Musikalische Wendepunkte: keine (ein durchgehender Teil ohne Einsatz, Drop oder Break)")
+            z.append("- Musical turning points: none (one continuous part without entry, drop or break)")
         b = v["bewegung_lautstaerke"]
         if b["korrelation"] is None:
-            z.append("- Bewegung und Lautstaerke: zu wenig Daten")
+            z.append("- Motion and loudness: not enough data")
         else:
-            z.append("- Bewegung und Lautstaerke: **%s** (Korrelation %s, z = %s gegen verschobene Kurve)" % (b["einschaetzung"], b["korrelation"], b["z"]))
+            z.append("- Motion and loudness: **%s** (correlation %s, z = %s against the shifted curve)" % (VERDICTS[b["einschaetzung"]], b["korrelation"], b["z"]))
         s = v["spitze_hoehepunkt"]
         if s.get("spitze_s") is not None:
-            z.append("- Bewegungsspitze bei %s: %s mit dem musikalischen Hoehepunkt (%s-%s). Der Hoehepunkt nimmt %d %% der Dauer ein, "
-                     "ein Zufallstreffer waere also in etwa %d %% der Faelle zu erwarten; eine einzelne Stelle beweist keinen Zusammenhang" % (
-                         _zeit(s["spitze_s"]), s["einschaetzung"], _zeit(s["hoehepunkt"][0]), _zeit(s["hoehepunkt"][1]),
+            z.append("- Motion peak at %s: %s with the musical peak (%s-%s). The peak section covers %d %% of the duration, "
+                     "so a chance hit would be expected in about %d %% of cases; a single spot proves no connection" % (
+                         _zeit(s["spitze_s"]), VERDICTS[s["einschaetzung"]], _zeit(s["hoehepunkt"][0]), _zeit(s["hoehepunkt"][1]),
                          round(100 * s["anteil_der_dauer"]), round(100 * min(1.0, s["anteil_der_dauer"] + 1.0 / max(musik["dauer_s"], 1.0)))))
         else:
-            z.append("- Bewegungsspitze und Hoehepunkt: %s" % s.get("grund", "zu wenig Daten"))
-        z.append("- Schwellen: %s. Abschnittsgrenzen sind nur auf etwa einen Schlag genau." % v["schwellen"])
+            z.append("- Motion peak and musical peak: %s" % s.get("grund", "not enough data"))
+        z.append("- Thresholds: %s. Section boundaries are only accurate to about one beat." % v["schwellen"])
     return z

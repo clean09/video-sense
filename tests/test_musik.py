@@ -172,7 +172,7 @@ def main():
         sp = v["spitze_hoehepunkt"]
         pruefe("(a) Bewegungsspitze faellt mit dem Hoehepunkt zusammen", sp["einschaetzung"] == "faellt zusammen", str(sp))
         zeilen = "\n".join(musik.bericht_zeilen(m))
-        pruefe("(a) Berichtsabschnitt vorhanden", "Schnitte an Abschnittsgrenzen" in zeilen and "bezogen" in zeilen)
+        pruefe("(a) Berichtsabschnitt vorhanden", "Cuts at section boundaries" in zeilen and "**linked**" in zeilen)
     db = fuehre(vb, "b")
     mb = (db["ton"] or {}).get("musik")
     pruefe("(b) Musik gemessen", mb is not None and mb["zuverlaessig"])
@@ -220,9 +220,9 @@ def main():
     transkript = [{"start": 0.3, "ende": 9.0, "text": "x"}, {"start": 9.5, "ende": 19.5, "text": "y"}]
     ms, _h = musik.analysiere(spr, CUTS_A, np.zeros(200), 10, 20.0, transkript)
     pruefe("(d) Sprache mit Transkript: als unzuverlaessig markiert", ms is not None and not ms["zuverlaessig"]
-           and "Sprache" in " ".join(ms["gruende_unzuverlaessig"]), str(ms and ms["gruende_unzuverlaessig"]))
+           and "speech" in " ".join(ms["gruende_unzuverlaessig"]), str(ms and ms["gruende_unzuverlaessig"]))
     pruefe("(d) Sprache: kein Bildvergleich, Bericht warnt", ms is not None and ms["vergleich"] is None
-           and "unzuverlaessig" in "\n".join(musik.bericht_zeilen(ms)))
+           and "music unreliable" in "\n".join(musik.bericht_zeilen(ms)))
     # zu wenig Schnitte: zu wenig Daten statt Aussage
     mw = dict(m) if m else None
     if mw:
@@ -254,10 +254,10 @@ def main():
                              "sicherheit": "hoch", "hinweis": None},
                      stimmung={}, gesang=None, ereignisse=[], vergleich=None)
     pruefe("(e) Bericht nennt die ersten 5 Minuten bei langer Tonspur",
-           "ersten 5 Minuten" in "\n".join(musik.bericht_zeilen(m_bericht)))
+           "first 5 minutes" in "\n".join(musik.bericht_zeilen(m_bericht)))
     m_kurz = dict(m_bericht, ton_dauer_s=240.0, dauer_s=240.0)
     pruefe("(e) Bericht ohne 5-Minuten-Hinweis bei kurzer Tonspur",
-           "ersten 5 Minuten" not in "\n".join(musik.bericht_zeilen(m_kurz)))
+           "first 5 minutes" not in "\n".join(musik.bericht_zeilen(m_kurz)))
     # (f) Wendepunkte einzeln: Grenze bei 10 s, Einsatz bei 30 s, Break bei 50 s; Schnitte bei 10,1 und 49,8 s
     m_w = {"tempo_bpm": 120.0, "abschnitte": [{"start": 0.0}, {"start": 10.0}],
            "ereignisse": [{"zeit_s": 30.0, "typ": "Einsatz/Drop"}, {"zeit_s": 50.0, "typ": "Break/Rückzug"},
@@ -272,6 +272,9 @@ def main():
     import json as _json
     _json.dumps(w)  # muss ohne numpy-Typen speicherbar sein
     pruefe("(f) Ergebnis ist als JSON speicherbar", True)
+    pruefe("(f) Report translates stored turning-point types",
+           musik._types("Abschnittswechsel + Einsatz/Drop") == "section change + entry/drop"
+           and musik._types("Break/Rückzug") == "break")
     schlecht = [n for n, ok in ergebnisse if not ok]
     print("\n%d Pruefungen, %d fehlgeschlagen" % (len(ergebnisse), len(schlecht)))
     return 1 if schlecht else 0
