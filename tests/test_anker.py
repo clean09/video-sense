@@ -141,11 +141,12 @@ def pruefe_vertrag(d):
     assert abs(d["szenen"][0]["start"]) < 1e-6 and abs(d["szenen"][-1]["ende"] - d["video"]["dauer"]) < 0.05
     for a, b in zip(d["szenen"], d["szenen"][1:]):
         assert abs(a["ende"] - b["start"]) < 1e-6, "Szenen nicht lueckenlos"
+    assert d["schnittrhythmus"]["anzahl"] == len(d["schnitte"]) and d["schnittrhythmus"]["szenen_anzahl"] == len(d["szenen"])
     assert set(d["schnittrhythmus"]) >= {"anzahl", "szenen_pro_10s", "median_dauer", "kuerzeste", "laengste", "einschaetzung"}
     assert d["bewegung"]["hz"] == 10 and all(0 <= v <= 1 for v in d["bewegung"]["energie"])
     for k in d["bewegung"]["kamera"]:
         assert set(k) >= {"start", "ende", "art", "richtung", "staerke"}
-        assert k["art"] in ("stand", "schwenk", "zoom", "wackeln")
+        assert k["art"] in ("stand", "schwenk", "zoom", "wackeln", "drehung", "uncertain")
     for p in d["pro_szene"]:
         assert set(p) >= {"nr", "bewegung_mittel", "bewegung_spitze", "bewegung_spitze_zeit", "verlauf", "kamera",
                           "palette", "helligkeit", "saettigung"}
@@ -234,7 +235,7 @@ def pruefe_standbild_rhythmus():
         stand = anker.analysiere(standbild, os.path.join(tmp, "anker"), sprache=False,
                                  klang=False, musik=False)
         pruefe("Einsekundiges Standbild ist eine Szene ohne Schnitt",
-               not stand["schnitte"] and stand["schnittrhythmus"]["anzahl"] == 1)
+               not stand["schnitte"] and stand["schnittrhythmus"]["anzahl"] == 0 and stand["schnittrhythmus"]["szenen_anzahl"] == 1)
         einschaetzung = stand["schnittrhythmus"]["einschaetzung"]
         pruefe("Einsekundiges Standbild hat ruhigen Schnittrhythmus",
                einschaetzung == "ruhig", einschaetzung)

@@ -26,6 +26,14 @@ KLEIN = 128              # lange Seite der Analysebilder
 MITTEL = 320             # lange Seite der Bilder fuer die Ausgabe
 MIN_SCHNITT_ABSTAND = 0.15
 AUSGABE_MAX = 2000       # lange Seite der Streifen-/Uebergangsbilder
+# Camera model (rates per second; lengths as fraction of the long side)
+SCHWENK_SCHWELLE = 0.06
+ZOOM_SCHWELLE = 0.12
+DREH_SCHWELLE = 0.12     # rad/s, about 7 degrees/s
+RASTER_PX = 4            # spacing of the point grid on the small frames
+MIN_PUNKTE = 12          # fewer textured points: nothing to fit
+MIN_INLIER = 0.5         # share of textured points that must follow one common motion
+MIN_ZELLEN = 6           # of 4x4 image cells that must hold inliers before a camera motion is believed
 MAX_DAUER_S = 15 * 60    # laengere Videos: Abbruch vor dem Einlesen (Speicher); --erlaube-lang uebergeht das
 
 
@@ -174,28 +182,85 @@ def erkenne_schnitte(klein, fps):
 # ----------------------------------------------------------------------------
 # Bewegung
 # ----------------------------------------------------------------------------
+def _kamera_punkte(h, b):
+    yy, xx = np.mgrid[RASTER_PX // 2:h:RASTER_PX, RASTER_PX // 2:b:RASTER_PX]
+    return np.stack([xx.ravel(), yy.ravel()], axis=1).astype(np.float32)
+
+
+def _fluss():
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
+    dis.setFinestScale(1)  # the default is too coarse for frames of this size
+    return dis
+
+
+def ist_einfarbige_flaeche(a, b):
+    """True if one solid colour that does not change fills most of both gray frames (flat graphic).
+
+    A letterboxed video is not one: there the other pixels form a large, densely filled window.
+    """
+    farbe = float(np.median(a))
+    anders = (np.abs(a - farbe) > 3) | (np.abs(b - farbe) > 3)
+    if anders.mean() > 0.4:
+        return False
+    if not anders.any():
+        return True
+    x, y, w, h = cv2.boundingRect(anders.astype(np.uint8))
+    return not (w * h >= 0.25 * a.size and anders.sum() >= 0.8 * w * h)
+
+
+def schaetze_kamera(a, b, punkte, dis):
+    """Fit one similarity transform to the DIS flow of textured grid points (gray frames a -> b).
+
+    Returns (tx, ty, scale, angle, inlier_share, cells): tx/ty is the movement of the image centre in
+    pixels, angle in radians (positive = clockwise on screen). inlier_share is None when the frame has
+    too little texture to tell anything.
+    """
+    gx = cv2.Sobel(a, cv2.CV_32F, 1, 0)
+    gy = cv2.Sobel(a, cv2.CV_32F, 0, 1)
+    textur = cv2.blur(np.abs(gx) + np.abs(gy), (5, 5))
+    x, y = punkte[:, 0].astype(int), punkte[:, 1].astype(int)
+    p = punkte[textur[y, x] > 40.0]
+    if len(p) < MIN_PUNKTE:
+        return 0.0, 0.0, 1.0, 0.0, None, 0
+    fl = dis.calc(a, b, None)
+    q = p + fl[p[:, 1].astype(int), p[:, 0].astype(int)]
+    cv2.setRNGSeed(0)
+    m, inl = cv2.estimateAffinePartial2D(p, q, method=cv2.RANSAC, ransacReprojThreshold=0.5)
+    if m is None:
+        return 0.0, 0.0, 1.0, 0.0, 0.0, 0
+    inl = inl.ravel().astype(bool)
+    h, w = a.shape
+    mitte = np.array([w / 2.0, h / 2.0])
+    t = m[:, :2] @ mitte + m[:, 2] - mitte
+    zellen = {(int(px * 4 // w), int(py * 4 // h)) for px, py in p[inl]}
+    return (float(t[0]), float(t[1]), float(math.hypot(m[0, 0], m[1, 0])), float(math.atan2(m[1, 0], m[0, 0])),
+            float(inl.mean()), len(zellen))
+
+
 def berechne_bewegung(klein, fps, szenen_fr):
-    """Optischer Fluss 10x pro Sekunde. Gibt Dict mit Reihen pro Abtastwert zurueck."""
+    """Optischer Fluss 10x pro Sekunde. Gibt Dict mit Reihen pro Abtastwert zurueck.
+
+    Farneback flow gives the motion energy; the camera (tx, ty, zoom, rot) comes from a robust fit to DIS flow.
+    """
     n = len(klein)
     dauer = n / fps
     nb = max(1, int(math.ceil(dauer * HZ - 1e-6)))
     s = max(1, int(round(fps / 20.0)))
     dt = s / fps
-    grau = None
     lang = float(max(klein.shape[1], klein.shape[2]))
     energie = np.zeros(nb)
     tx = np.zeros(nb)
     ty = np.zeros(nb)
     zoom = np.zeros(nb)
+    rot = np.zeros(nb)
+    vertrauen = np.zeros(nb)
+    sicher = np.ones(nb, dtype=bool)
     gueltig = np.zeros(nb, dtype=bool)
     szene_von_bin = np.zeros(nb, dtype=int)
     starts = [a for a, _ in szenen_fr]
     h, b = klein.shape[1:3]
-    yy, xx = np.mgrid[0:h:2, 0:b:2]
-    xc = (xx - b / 2.0).astype(np.float32).ravel() / lang
-    yc = (yy - h / 2.0).astype(np.float32).ravel() / lang
-    radius2 = xc ** 2 + yc ** 2
-    radius2[radius2 == 0] = 1.0  # At the image centre the radial projection is zero.
+    punkte = _kamera_punkte(h, b)
+    dis = _fluss()
     cache = {}
 
     def g(i):
@@ -223,22 +288,27 @@ def berechne_bewegung(klein, fps, szenen_fr):
         u = fl[..., 0]
         v = fl[..., 1]
         mag = np.sqrt(u * u + v * v)
-        flach = np.sort(mag.ravel())
-        top = flach[int(len(flach) * 0.95):]
+        flach = mag.ravel()
+        ab95 = int(len(flach) * 0.95)
+        top = np.partition(flach, ab95)[ab95:]
         roh = 0.5 * (float(mag.mean()) + float(top.mean() if len(top) else 0.0))
         speed = roh / lang / dt
         energie[k] = 1.0 - math.exp(-speed / 0.35)
-        mu, mv = float(np.median(u)), float(np.median(v))
-        tx[k] = mu / lang / dt
-        ty[k] = mv / lang / dt
-        uu = (u[::2, ::2].ravel() - mu) / lang
-        vv = (v[::2, ::2].ravel() - mv) / lang
-        # A zoom expands or contracts the whole frame. Local foreground flow can
-        # dominate a sum (especially near the edges), but not the median radial rate.
-        zoom[k] = float(np.median((uu * xc + vv * yc) / radius2)) / dt
+        dx, dy, skala, winkel, anteil, zellen = schaetze_kamera(g(fi), g(fj), punkte, dis)
+        # On an unchanged solid canvas only objects move, not the camera.
+        if anteil is not None and not ist_einfarbige_flaeche(g(fi).astype(np.int16), g(fj).astype(np.int16)):
+            tx[k] = dx / lang / dt
+            ty[k] = dy / lang / dt
+            zoom[k] = (skala - 1.0) / dt
+            rot[k] = winkel / dt
+            vertrauen[k] = anteil
+            bewegt = (math.hypot(tx[k], ty[k]) > SCHWENK_SCHWELLE or abs(zoom[k]) > ZOOM_SCHWELLE
+                      or abs(rot[k]) > DREH_SCHWELLE)
+            # No common motion at all, or motion that only one small textured area supports.
+            sicher[k] = anteil >= MIN_INLIER and (zellen >= MIN_ZELLEN or not bewegt)
         gueltig[k] = True
-    return {"energie": energie, "tx": tx, "ty": ty, "zoom": zoom, "gueltig": gueltig,
-            "szene_von_bin": szene_von_bin, "nb": nb}
+    return {"energie": energie, "tx": tx, "ty": ty, "zoom": zoom, "rot": rot, "vertrauen": vertrauen,
+            "sicher": sicher, "gueltig": gueltig, "szene_von_bin": szene_von_bin, "nb": nb}
 
 
 def fuelle_ungueltige(bew):
@@ -251,7 +321,7 @@ def fuelle_ungueltige(bew):
         for dist in range(1, nb):
             for kk in (k - dist, k + dist):
                 if 0 <= kk < nb and bew["gueltig"][kk] and bew["szene_von_bin"][kk] == m:
-                    for key in ("energie", "tx", "ty", "zoom"):
+                    for key in ("energie", "tx", "ty", "zoom", "rot", "vertrauen", "sicher"):
                         bew[key][k] = bew[key][kk]
                     break
             else:
@@ -262,26 +332,28 @@ def fuelle_ungueltige(bew):
 def bestimme_kamera(bew):
     """Pro Abtastwert Kamerabewegung benennen, dann zu Abschnitten zusammenfassen."""
     nb = bew["nb"]
-    tx, ty, zoom = bew["tx"], bew["ty"], bew["zoom"]
+    tx, ty, zoom, rot, sicher = bew["tx"], bew["ty"], bew["zoom"], bew["rot"], bew["sicher"]
     tsp = np.sqrt(tx ** 2 + ty ** 2)
     art = []
     for k in range(nb):
-        z = abs(zoom[k]) > 0.12
-        t = tsp[k] > 0.06
-        if z and t:
-            if abs(zoom[k]) * 0.5 > tsp[k]:
-                t = False
-            else:
-                z = False
-        art.append("zoom" if z else ("schwenk" if t else "stand"))
+        # Compare by the displacement near the image edge; the strongest component above its threshold wins.
+        kand = [(wert, name) for wert, name, schwelle, roh in (
+            (0.5 * abs(zoom[k]), "zoom", ZOOM_SCHWELLE, abs(zoom[k])),
+            (tsp[k], "schwenk", SCHWENK_SCHWELLE, tsp[k]),
+            (0.5 * abs(rot[k]), "drehung", DREH_SCHWELLE, abs(rot[k]))) if roh > schwelle]
+        if not sicher[k]:
+            art.append("uncertain")
+        else:
+            art.append(max(kand)[1] if kand else "stand")
     # Wackeln: viel Weg, aber kaum Netto-Verschiebung im 0,5-s-Fenster
     for k in range(nb):
         lo, hi = max(0, k - 2), min(nb, k + 3)
-        if hi - lo < 4:
+        ok = [i for i in range(lo, hi) if sicher[i]]
+        if len(ok) < 4:
             continue
-        sa = float(tsp[lo:hi].sum())
-        netto = float(np.hypot(tx[lo:hi].sum(), ty[lo:hi].sum()))
-        if sa / (hi - lo) > 0.04 and netto < 0.4 * sa and art[k] != "zoom":
+        sa = float(tsp[ok].sum())
+        netto = float(np.hypot(tx[ok].sum(), ty[ok].sum()))
+        if sa / len(ok) > 0.04 and netto < 0.4 * sa and art[k] in ("stand", "schwenk", "wackeln"):
             art[k] = "wackeln"
     # Mehrheitsfilter ueber 3 (ohne Szenengrenzen zu beachten ist unkritisch)
     glatt = list(art)
@@ -292,9 +364,12 @@ def bestimme_kamera(bew):
     return art, tsp
 
 
-def richtung_text(art, tx, ty, zoom):
+def richtung_text(art, tx, ty, zoom, rot=0.0):
     if art == "zoom":
         return "ein" if zoom > 0 else "aus"
+    if art == "drehung":
+        # content turning clockwise on screen means the camera rolls counter-clockwise
+        return "ccw" if rot > 0 else "cw"
     if art == "schwenk":
         # Inhalt bewegt sich nach rechts -> Kamera schwenkt nach links
         teile = []
@@ -321,17 +396,48 @@ def kamera_abschnitte(bew, art, tsp, szenen_zeit):
         a = art[k]
         sl = slice(k, j + 1)
         sx, sy, sz = float(bew["tx"][sl].mean()), float(bew["ty"][sl].mean()), float(bew["zoom"][sl].mean())
-        if a == "stand":
+        sr = float(bew["rot"][sl].mean())
+        if a in ("stand", "uncertain"):
             st = 0.0
         else:
-            st = float(np.mean(np.maximum(tsp[sl], 0.5 * np.abs(bew["zoom"][sl])))) / 0.5
+            staerken = np.maximum(tsp[sl], 0.5 * np.abs(bew["zoom"][sl]))
+            if a == "drehung":
+                staerken = np.maximum(staerken, 0.5 * np.abs(bew["rot"][sl]))
+            st = float(np.mean(staerken)) / 0.5
         start = max(k / HZ, szenen_zeit[m][0])
         ende = min((j + 1) / HZ, szenen_zeit[m][1], dauer)
         if ende > start:
+            # schwenk_x/y, zoom_rate and drehung_grad_s describe the camera: right, down, in and clockwise
+            # are positive. vertrauen is the share of textured points that follow the fitted motion.
             abschn.append({"start": r(start), "ende": r(ende), "art": a,
-                           "richtung": richtung_text(a, sx, sy, sz), "staerke": r(min(1.0, st))})
+                           "richtung": richtung_text(a, sx, sy, sz, sr), "staerke": r(min(1.0, st)),
+                           "vertrauen": r(bew["vertrauen"][sl].mean(), 2), "schwenk_x": r(-sx),
+                           "schwenk_y": r(-sy), "zoom_rate": r(sz), "drehung_grad_s": r(-math.degrees(sr), 1)})
+            if a == "uncertain":  # the fit is not trustworthy, so do not report its numbers
+                abschn[-1].update(schwenk_x=None, schwenk_y=None, zoom_rate=None, drehung_grad_s=None)
         k = j + 1
     return abschn
+
+
+def wackel_werte(klein, fps, a, b):
+    """Shake of frames a..b: (frequency in Hz, strength = RMS offset as fraction of the long side).
+
+    Fits every consecutive pair, so frequencies up to fps/2 are visible. None, None if too short.
+    """
+    if b - a < max(4, int(round(0.4 * fps))):
+        return None, None
+    grau = [cv2.cvtColor(klein[i], cv2.COLOR_BGR2GRAY) for i in range(a, b)]
+    punkte = _kamera_punkte(*grau[0].shape)
+    dis = _fluss()
+    weg = np.cumsum([(0.0, 0.0)] + [schaetze_kamera(x, y, punkte, dis)[:2] for x, y in zip(grau, grau[1:])], axis=0)
+    fenster = min(len(weg) - 1, max(3, int(round(0.5 * fps)))) | 1
+    rand = np.pad(weg, ((fenster // 2, fenster // 2), (0, 0)), mode="reflect", reflect_type="odd")
+    kern = np.ones(fenster) / fenster
+    hoch = weg - np.stack([np.convolve(rand[:, c], kern, mode="valid") for c in range(2)], axis=1)
+    staerke = float(np.sqrt((hoch ** 2).sum(axis=1).mean())) / max(grau[0].shape)
+    achse = hoch[:, int(np.argmax(hoch.var(axis=0)))]
+    wechsel = int(np.count_nonzero(np.diff(np.signbit(achse))))
+    return wechsel / 2.0 / ((len(weg) - 1) / fps), staerke
 
 
 def klassifiziere_verlauf(s):
@@ -686,11 +792,11 @@ def zeichne_zeitachse(pfad, d, mitte_thumbs, kamera_art):
     ax1.plot(tt, en, color="#f6ad55", lw=1.6)
     ax1.set_ylim(0, 1.05)
     ax1.set_ylabel("Bewegung", color="#c8ccd4")
-    ax1.text(0.995, 0.82, "Kamera-Balken oben: blau Schwenk, violett Zoom, rot Wackeln", transform=ax1.transAxes,
+    ax1.text(0.995, 0.82, "Camera bar on top: blue pan, purple zoom, red shake, teal rotation", transform=ax1.transAxes,
              color="#aaa", fontsize=8, ha="right", va="top")
     ax1.tick_params(labelbottom=False)
     ax1.grid(color="#2a2d36", lw=0.6)
-    farben_kam = {"schwenk": "#63b3ed", "zoom": "#b794f4", "wackeln": "#fc8181"}
+    farben_kam = {"schwenk": "#63b3ed", "zoom": "#b794f4", "wackeln": "#fc8181", "drehung": "#4fd1c5"}
     for kz in d["bewegung"]["kamera"]:
         if kz["art"] in farben_kam:
             ax1.axvspan(kz["start"], kz["ende"], ymin=0.93, ymax=1.0, color=farben_kam[kz["art"]], zorder=4)
@@ -788,7 +894,7 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
         einsch = "schnell"
     else:
         einsch = "sehr schnell"
-    rhythmus = {"anzahl": len(szenen), "szenen_pro_10s": r(pro10, 2), "median_dauer": r(np.median(durs)),
+    rhythmus = {"anzahl": len(schnitte), "szenen_anzahl": len(szenen), "szenen_pro_10s": r(pro10, 2), "median_dauer": r(np.median(durs)),
                 "kuerzeste": r(durs.min()), "laengste": r(durs.max()), "einschaetzung": einsch}
 
     # --- Bewegung
@@ -796,6 +902,10 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
     fuelle_ungueltige(bew)
     art, tsp = bestimme_kamera(bew)
     kam_abschn = kamera_abschnitte(bew, art, tsp, szenen_zeit)
+    for kz in kam_abschn:
+        if kz["art"] == "wackeln":
+            hz, staerke = wackel_werte(klein, fps, int(round(kz["start"] * fps)), min(n, int(round(kz["ende"] * fps))))
+            kz["wackeln_hz"], kz["wackeln_staerke"] = r(hz, 1), r(staerke, 4)
     energie = bew["energie"]
     pro_szene = []
     for i, ((a, b), (ta, tb)) in enumerate(zip(szenen_fr, szenen_zeit)):
@@ -812,9 +922,11 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
         for kz in kam_abschn:
             if kz["start"] >= ta - 1e-6 and kz["ende"] <= tb + 1e-6:
                 dauern[kz["art"]] = dauern.get(kz["art"], 0.0) + kz["ende"] - kz["start"]
-        bewegt = {k: v for k, v in dauern.items() if k != "stand"}
+        bewegt = {k: v for k, v in dauern.items() if k not in ("stand", "uncertain")}
         if bewegt and sum(bewegt.values()) >= 0.3 * (tb - ta):
             kam = max(bewegt, key=bewegt.get)
+        elif dauern.get("uncertain", 0.0) >= 0.5 * (tb - ta):
+            kam = "uncertain"
         else:
             kam = "stand"
         pal, hell, sat = farben_szene(klein, a, b)
