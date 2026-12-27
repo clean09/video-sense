@@ -6,6 +6,9 @@
 2. Frame cadence at full fps: held frames (animation "on 2s/3s", still
    stretches), 1-2 frame flashes, sudden jumps in motion energy.
 
+All times come from the timestamp of each decoded frame, so variable frame
+rate video (phones, screen recordings, platform downloads) is timed correctly.
+
 Usage:   python motion.py <video> <outdir>
 Writes:  <outdir>/motion.json and <outdir>/motion.md
 
@@ -16,8 +19,10 @@ simple frame-difference measure.
 import json
 import math
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -33,6 +38,8 @@ ON_BEAT_S = 0.05            # "on the grid" tolerance: this or one frame, whiche
 STILL_S = 0.5               # held stretches from this length are listed
 AUDIO_SR = 22050
 MAX_ROWS = 40               # table rows per list in motion.md
+FLASH_S = 0.25              # an insert that stays longer than this is not a flash
+SPREAD_S = 0.2              # a longer gap between two frames means the picture stood still
 
 
 # ----------------------------------------------------------------------------
@@ -66,19 +73,110 @@ def probe(video):
 def read_frames(video, stream_index=0):
     """One sequential decode. Returns per-frame statistics; frames are not kept.
 
+    Every frame of the file comes out exactly once (no filling up to a constant
+    rate), and "times" holds its timestamp in seconds from the start of the file
+    (None if ffmpeg reports no usable timestamps).
+
     d1/d2/d3: mean absolute difference to the frame 1, 2, 3 before.
     cell:     largest cell difference to the previous frame.
     hist:     histogram difference to the previous frame (0..1).
     """
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", video, "-map", "0:%d" % stream_index,
-           "-vf", "scale=%d:%d:flags=area,format=gray" % (SIDE, SIDE), "-f", "rawvideo", "-"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    # -fps_mode needs ffmpeg 5.1, older versions call it -vsync.
+    for passthrough in ("-fps_mode", "-vsync"):
+        cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", "-nostdin", "-i", video,
+               "-map", "0:%d" % stream_index,
+               "-vf", "showinfo=checksum=0,scale=%d:%d:flags=area,format=gray" % (SIDE, SIDE),
+               passthrough, "passthrough", "-f", "rawvideo", "-"]
+        # The log goes to a file: a second pipe could fill up and stall ffmpeg.
+        with tempfile.TemporaryFile() as log:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log)
+            stats = _frame_stats(proc.stdout)
+            proc.stdout.close()
+            proc.wait()
+            log.seek(0)
+            text = log.read().decode("utf-8", "replace")
+        if stats["d1"] or "fps_mode" not in text:
+            break
+    if not stats["d1"]:
+        raise RuntimeError("No readable frames in: " + video)
+    result = {k: np.array(v, dtype=np.float64) for k, v in stats.items()}
+    result["times"] = frame_times(text, len(stats["d1"]))
+    return result
+
+
+def frame_times(log, n):
+    """Timestamps (s) of the n decoded frames from the showinfo log, or None."""
+    base = re.search(r"Parsed_showinfo.*config in time_base: (\d+)/(\d+)", log)
+    stamps = re.findall(r"Parsed_showinfo.*? n: *\d+ +pts: *(-?\d+|NOPTS)", log)
+    if not base or len(stamps) != n or "NOPTS" in stamps:
+        return None
+    times = np.array(stamps, dtype=np.float64) * int(base.group(1)) / int(base.group(2))
+    return times if n < 2 or np.all(np.diff(times) > 0) else None
+
+
+def timeline(times, n, fps):
+    """(times, step, duration, variable): step is the usual time one frame is shown.
+
+    At a constant rate the timestamps are evened out (containers round them).
+    """
+    if times is None:
+        times = np.arange(n) / fps
+    if n < 2:
+        return times, 1.0 / fps, float(times[0]) + 1.0 / fps, False
+    mean = float(times[-1] - times[0]) / (n - 1)
+    even = times[0] + np.arange(n) * mean
+    if np.max(np.abs(times - even)) <= 0.5 * mean:
+        return even, mean, float(even[-1]) + mean, False
+    step = float(np.median(np.diff(times)))
+    last = float(np.median(np.diff(times)[-9:]))     # how long the last frame is shown: like those before it
+    return times, step, float(times[-1]) + last, True
+
+
+def motion_grid(e, held, times, step):
+    """Energy and held flags on an even time grid of `step` seconds.
+
+    Returns (energy, held, frame index of every slot). A change between two
+    frames that lie further apart than usual is shared out over that time, so
+    that a lower frame rate does not look like faster motion. After a gap longer
+    than SPREAD_S the picture counts as still. At a constant rate nothing changes.
+    """
+    n = len(e)
+    slots = int(round((times[-1] - times[0]) / step)) + 1
+    grid = times[0] + np.arange(slots) * step
+    frame = np.minimum(np.searchsorted(times, grid - step / 2), n - 1)
+    gap = np.concatenate([[step], np.diff(times)])
+    long = gap > max(SPREAD_S, 1.5 * step)
+    scale = np.where(long, 1.0, np.minimum(step / gap, 4.0))
+    waiting = long[frame] & (times[frame] - grid > step / 2)
+    return np.where(waiting, 0.0, (e * scale)[frame]), held[frame] | waiting, frame
+
+
+def still_stretches(held, times, step, duration):
+    """(start, end, frames) of stretches without a visible change, at least STILL_S long.
+
+    Counts repeated frames as well as a single frame that stays on screen.
+    """
+    spans = []
+    ends = np.append(times[1:], duration)
+    for i in range(len(held)):
+        start = times[i] if held[i] else times[i] + step
+        if ends[i] - start <= step / 2:
+            continue
+        if spans and start - spans[-1][1] <= step / 2:
+            spans[-1][1] = ends[i]
+            spans[-1][2] += 1
+        else:
+            spans.append([start, ends[i], 1])
+    return [(a, b, k) for a, b, k in spans if b - a >= STILL_S - step / 2]
+
+
+def _frame_stats(pipe):
     out = {k: [] for k in ("d1", "d2", "d3", "cell", "hist", "bright")}
     recent = []
     old_hist = None
     size = SIDE * SIDE
     while True:
-        raw = proc.stdout.read(size)
+        raw = pipe.read(size)
         if len(raw) < size:
             break
         frame = np.frombuffer(raw, np.uint8).reshape(SIDE, SIDE)
@@ -98,11 +196,7 @@ def read_frames(video, stream_index=0):
         out["bright"].append(cv2.mean(frame)[0])
         old_hist = hist
         recent = (recent + [frame])[-3:]
-    proc.stdout.close()
-    proc.wait()
-    if not out["d1"]:
-        raise RuntimeError("No readable frames in: " + video)
-    return {k: np.array(v, dtype=np.float64) for k, v in out.items()}
+    return out
 
 
 def read_audio(video):
@@ -127,6 +221,9 @@ def find_flashes(s):
         for length in (1, 2):
             after = i + length                  # first frame after the insert
             if after >= n:
+                break
+            times = s.get("times")
+            if times is not None and times[after] - times[i] > FLASH_S:
                 break
             enter, leave = s["d1"][i], s["d1"][after]
             across = s["d%d" % (length + 1)][after]
@@ -161,10 +258,12 @@ def find_cuts(s, fps, flashes):
         ref = float(np.median(around)) if len(around) else 0.0
         if d[i] >= max(12.0, 3.0 * ref + 4.0) and (s["hist"][i] >= 0.10 or d[i] >= 30.0):
             candidates.append(i)
-    gap = int(math.ceil(0.15 * fps))
+    times = s.get("times")
+    if times is None:
+        times = np.arange(n) / fps
     chosen = []
     for i in sorted(candidates, key=lambda k: -d[k]):
-        if all(abs(i - j) >= gap for j in chosen):
+        if all(abs(times[i] - times[j]) >= 0.15 - 1e-6 for j in chosen):
             chosen.append(i)
     return sorted(chosen)
 
@@ -185,10 +284,12 @@ def held_runs(held):
     return runs
 
 
-def find_cadence(held, fps, breaks):
+def find_cadence(held, fps, breaks, times=None):
     """Stretches where the picture changes exactly every k-th frame (k = 2, 3, 4)."""
     changes = [i for i in range(len(held)) if not held[i]]
     steps = [b - a for a, b in zip(changes, changes[1:])]
+    if times is None:
+        times = np.arange(len(held)) / fps
     found = []
     i = 0
     while i < len(steps):
@@ -197,8 +298,11 @@ def find_cadence(held, fps, breaks):
         while j < len(steps) and steps[j] == k and changes[j + 1] not in breaks:
             j += 1
         if k in (2, 3, 4) and j - i >= 4:
-            found.append({"start_s": round(changes[i] / fps, 3), "end_s": round((changes[j] + k) / fps, 3),
-                          "on": k, "new_pictures_per_s": round(fps / k, 2), "pictures": j - i + 1})
+            first, last, after = changes[i], changes[j], changes[j] + k
+            end = times[after] if after < len(times) else times[-1] + (after - len(times) + 1) / fps
+            found.append({"start_s": round(float(times[first]), 3), "end_s": round(float(end), 3), "on": k,
+                          "new_pictures_per_s": round(float((j - i) / (times[last] - times[first])), 2),
+                          "pictures": j - i + 1})
         i = max(j, i + 1)
     return found
 
@@ -319,12 +423,11 @@ def beat_grid(beats):
 
 
 def time_events(events, beats, fps):
-    """events: [(kind, frame)]. Adds offsets and grid position; returns (rows, outside)."""
+    """events: [(kind, time, frame)]. Adds offsets and grid position; returns (rows, outside)."""
     period, halves = beat_grid(beats)
     tol = max(ON_BEAT_S, 1.0 / fps)
     rows, outside = [], 0
-    for kind, frame in sorted(events, key=lambda x: x[1]):
-        t = frame / fps
+    for kind, t, frame in sorted(events, key=lambda x: x[1]):
         if not beats[0] - period / 4 <= t <= beats[-1] + period / 4:
             outside += 1
             continue
@@ -388,7 +491,7 @@ def summarize(rows, chance4, chance8, period, fps):
 # ----------------------------------------------------------------------------
 # Putting it together
 # ----------------------------------------------------------------------------
-def load_anker(outdir, duration):
+def load_anker(outdir, frames, fps):
     """anker.json of the same video, or None (with the reason)."""
     path = os.path.join(outdir, "anker.json")
     if not os.path.isfile(path):
@@ -396,7 +499,9 @@ def load_anker(outdir, duration):
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-        if abs(float(data["video"]["dauer"]) - duration) > 0.5:
+        # anker.py counts frames at one constant rate (also for variable rate video).
+        rate = float(data["video"].get("fps") or fps)
+        if abs(float(data["video"]["dauer"]) - frames / rate) > 0.5:
             return None, "anker.json ignored: its duration does not match this video"
         return data, None
     except (OSError, ValueError, KeyError, TypeError):
@@ -432,17 +537,24 @@ def analyse(video, outdir):
         raise box["error"]
     s = box["stats"]
     n = len(s["d1"])
-    duration = n / fps
-    if info["nominal_fps"] and abs(info["nominal_fps"] - fps) / fps > 0.01:
-        notes.append("Frame rate looks variable (average %.2f, nominal %.2f): times are frame index / average fps "
-                     "and may drift." % (fps, info["nominal_fps"]))
+    if s["times"] is None:
+        notes.append("No usable frame timestamps: times are frame index / average fps and may drift.")
+    times, step, duration, variable = timeline(s["times"], n, fps)
+    s["times"] = times
+    average_fps = n / (duration - times[0])
+    fps = 1.0 / step                # usual rate; equals the average at a constant rate
+    if variable:
+        notes.append("Variable frame rate (average %.2f, usually %.2f fps): times are taken from each frame's "
+                     "timestamp, \"offset frames\" counts frames of the usual rate, and \"on 2s\" counts the "
+                     "frames stored in the file." % (average_fps, fps))
 
-    anker, problem = load_anker(outdir, duration)
+    anker, problem = load_anker(outdir, n, info["fps"])
     if problem:
         notes.append(problem)
     flashes = find_flashes(s)
     if anker is not None and isinstance(anker.get("schnitte"), list):
-        cuts = sorted({c for c in (int(round(float(t) * fps)) for t in anker["schnitte"]) if 0 < c < n})
+        rate = float(anker["video"].get("fps") or info["fps"])      # turns its times back into frame numbers
+        cuts = sorted({c for c in (int(round(float(t) * rate)) for t in anker["schnitte"]) if 0 < c < n})
         cut_source = "anker.json"
     else:
         cuts = find_cuts(s, fps, flashes)
@@ -459,9 +571,12 @@ def analyse(video, outdir):
 
     held = s["cell"] < HELD_MAX
     held[0] = False
-    e = energy_curve(s, cuts, flashes)
-    peaks, stops = motion_events(e, held, fps, cuts)
-    events = [("cut", c) for c in cuts] + [("motion peak", p) for p in peaks] + [("motion stop", j) for j in stops]
+    e, still, frame_of = motion_grid(energy_curve(s, cuts, flashes), held, times, step)
+    grid_cuts = [int(round((times[c] - times[0]) / step)) for c in cuts]
+    peaks, stops = motion_events(e, still, fps, grid_cuts)
+    events = [("cut", float(times[c]), c) for c in cuts]
+    events += [(kind, float(times[0] + k * step), int(frame_of[k]))
+               for kind, found in (("motion peak", peaks), ("motion stop", stops)) for k in found]
 
     timing = None
     if len(beats) >= 4:
@@ -483,20 +598,21 @@ def analyse(video, outdir):
     else:
         notes.append("No usable beat (no audio or fewer than 4 beats): beat timing was not measured.")
 
-    min_still = max(2, int(round(STILL_S * fps)))
-    runs = held_runs(held)
+    changes_of_speed = [{"time_s": round(float(times[0]) + x["time_s"], 3), "factor": x["factor"]}
+                        for x in speed_changes(e, still, fps, grid_cuts)]
     result = {
-        "video": {"file": os.path.basename(video), "fps": round(fps, 3), "frames": n, "duration_s": round(duration, 3)},
+        "video": {"file": os.path.basename(video), "fps": round(float(average_fps), 3), "frames": n,
+                  "duration_s": round(duration, 3), "variable_frame_rate": variable},
         "cuts": {"source": cut_source, "frames": cuts},
         "timing": timing,
         "cadence": {
             "held_frames": int(held.sum()), "held_share": round(float(held.mean()), 3),
-            "stepped": find_cadence(held, fps, set(cuts)),
-            "stills": [{"start_s": round(a / fps, 3), "duration_s": round(length / fps, 3), "frames": length}
-                       for a, length in runs if length >= min_still],
-            "flashes": [{"time_s": round(f["frame"] / fps, 3), "frame": f["frame"], "frames": f["length"],
+            "stepped": find_cadence(held, fps, set(cuts), times),
+            "stills": [{"start_s": round(float(a), 3), "duration_s": round(float(b - a), 3), "frames": k}
+                       for a, b, k in still_stretches(held, times, step, duration)],
+            "flashes": [{"time_s": round(float(times[f["frame"]]), 3), "frame": f["frame"], "frames": f["length"],
                          "kind": f["kind"]} for f in flashes],
-            "speed_changes": speed_changes(e, held, fps, cuts),
+            "speed_changes": changes_of_speed,
         },
         "notes": notes,
     }

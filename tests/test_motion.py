@@ -96,6 +96,27 @@ def cadence_video():
     return frames
 
 
+def write_vfr(tmp):
+    """90 different pictures in 4 s: 60 at 30 fps, then 30 at 15 fps; cuts at 1.0 s and 3.0 s.
+
+    Then one picture that stays for 1.5 s and a last one: a gap without repeated frames.
+    """
+    times = [i / 30 for i in range(60)] + [2 + i / 15 for i in range(30)] + [5.5]
+    frames = []
+    for i, t in enumerate(times):
+        picture = np.full((SIZE, SIZE), 200 if 1 <= t < 3 else 30, np.uint8)
+        picture[20 + 60 * (i % 2):50 + 60 * (i % 2), (i * 7) % 90:(i * 7) % 90 + 30] = 110
+        frames.append(picture)
+    video = tmp / "vfr.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "%dx%d" % (SIZE, SIZE),
+                    "-r", "30", "-i", "-",
+                    "-vf", "settb=1/30000,setpts='if(lt(N,60),N/30,if(lt(N,90),2+(N-60)/15,5.5))/TB'",
+                    "-fps_mode", "passthrough", "-enc_time_base", "1/30000", "-video_track_timescale", "30000",
+                    "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", str(video)],
+                   input=np.stack(frames).tobytes(), check=True)
+    return video, np.array(times)
+
+
 start = time.time()
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
@@ -168,6 +189,26 @@ with tempfile.TemporaryDirectory() as tmp:
     held = s["cell"] < motion.HELD_MAX
     _, stops = motion.motion_events(motion.energy_curve(s, cuts, motion.find_flashes(s)), held, FPS, cuts)
     pruefe(254 in stops, "motion stop at frame 254: %s" % stops)
+
+    # --- variable frame rate: real timestamps, no filled-in duplicates
+    (tmp / "pictures").mkdir()
+    video, times = write_vfr(tmp / "pictures")
+    d = motion.analyse(str(video), str(tmp / "vfr"))
+    v, c = d["video"], d["cadence"]
+    pruefe(v["frames"] == len(times) and v["variable_frame_rate"] and abs(v["duration_s"] - times[-1] - 1 / 30) < 0.05,
+           "variable rate: %d frames, %.3f s" % (v["frames"], v["duration_s"]))
+    pruefe(np.max(np.abs(motion.read_frames(str(video))["times"] - times)) < 0.002, "frame timestamps")
+    pruefe(d["cuts"]["frames"] == [30, 75], "cuts at frames 30 and 75: %s" % d["cuts"]["frames"])
+    pruefe(not c["stepped"] and not c["speed_changes"] and not c["flashes"],
+           "no made-up holds, speed change or flash: %s %s %s" % (c["stepped"], c["speed_changes"], c["flashes"]))
+    pruefe(len(c["stills"]) == 1 and abs(c["stills"][0]["start_s"] - (times[-2] + 1 / 30)) < 0.05
+           and abs(c["stills"][0]["start_s"] + c["stills"][0]["duration_s"] - 5.5) < 0.05,
+           "the long frame is a still stretch: %s" % c["stills"])
+    anker = {"video": {"dauer": round(len(times) / 22.5, 2), "fps": 22.5},       # one constant rate, as anker.py
+             "schnitte": [round(30 / 22.5, 3), round(75 / 22.5, 3)], "ton": {}}
+    (tmp / "vfr" / "anker.json").write_text(json.dumps(anker), encoding="utf-8")
+    d = motion.analyse(str(video), str(tmp / "vfr"))
+    pruefe(d["cuts"] == {"source": "anker.json", "frames": [30, 75]}, "anker.json of a variable rate video: %s" % d["cuts"])
 
     pruefe(motion.main(["motion.py", str(tmp / "missing.mp4"), str(tmp / "x")]) == 1, "missing file: exit code 1")
 
