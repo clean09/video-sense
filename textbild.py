@@ -2,8 +2,12 @@
 
     python textbild.py <video> <outdir> [--fps 3]
 
-Writes text.json and text.md. Optional module: needs RapidOCR (requirements-ocr.txt).
+Writes text.json, text.md, proof pictures (text_belege/) and a contact sheet of them
+(text_uebersicht.jpg). Optional module: needs RapidOCR (requirements-ocr.txt).
 If <outdir>/anker.json exists, one extra frame is read right after every cut.
+
+Every text gets a measured guess of its layer: "overlay" (title, subtitle, typography put
+on top of the picture), "scene" (sign, poster, screen, clothing) or "unknown".
 """
 import argparse
 import json
@@ -30,6 +34,17 @@ UNCHANGED = 0.0015
 MIN_HEIGHT = 0.015
 # text.md is meant to be read by a model; text.json always holds every event.
 MD_ROWS = 120
+LAYER_NOTE = ("Layer is a measured guess. Check the proof image: the box marks exactly where "
+              "the text is.")
+PROOF_DIR, OVERVIEW = "text_belege", "text_uebersicht.jpg"
+MAX_PROOFS, PROOF_SIDE, CELL_SIDE = 40, 640, 256
+# BGR: turquoise, orange, grey.
+COLOURS = {"overlay": (208, 224, 64), "scene": (0, 140, 255), "unknown": (160, 160, 160)}
+# Motion is measured with optical flow on a small picture between a sampled frame and the
+# frame about FLOW_GAP seconds later.
+FLOW_SIDE, FLOW_GAP = 480, 0.1
+# Background shift (pixels of the small picture) from which it counts as moving.
+FLOW_MOVING = 1.2
 
 
 def load_engine():
@@ -67,6 +82,113 @@ def crop_line(frame, quad):
                                borderMode=cv2.BORDER_REPLICATE)
 
 
+def envelope_angle(columns, rows, height):
+    """Slope (degrees) of one edge of the lettering, or None if it is not a straight line."""
+    step = max(1, len(columns) // 60)
+    x, y = columns[::step].astype(float), rows[::step].astype(float)
+    i, j = np.triu_indices(len(x), 1)
+    far = x[j] - x[i] > (x[-1] - x[0]) / 4
+    if far.sum() < 20:
+        return None
+    slope = np.median((y[j] - y[i])[far] / (x[j] - x[i])[far])
+    rest = y - slope * x
+    if np.mean(np.abs(rest - np.median(rest)) <= 0.1 * height) < 0.6:
+        return None
+    return float(np.degrees(np.arctan(slope)))
+
+
+def convergence(crop):
+    """Degrees between the upper and lower edge of the lettering (perspective).
+
+    The detector only returns rotated rectangles, so this is measured in the pixels.
+    0 if the line is too short or the edges are not clear enough to tell.
+    """
+    height, width = crop.shape[:2]
+    if height < 12 or width < 3 * height:
+        return 0.0
+    ink = cv2.threshold(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), 0, 1,
+                        cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+    # The lettering is the class that is rare along the border.
+    if np.concatenate((ink[0], ink[-1], ink[:, 0], ink[:, -1])).mean() > 0.5:
+        ink = 1 - ink
+    columns = np.flatnonzero(ink.any(axis=0))
+    if len(columns) < 2 * height:
+        return 0.0
+    top = envelope_angle(columns, ink.argmax(axis=0)[columns], height)
+    bottom = envelope_angle(columns, height - 1 - ink[::-1].argmax(axis=0)[columns], height)
+    return 0.0 if top is None or bottom is None else abs(top - bottom)
+
+
+def flow_picture(frame):
+    scale = min(1.0, FLOW_SIDE / max(frame.shape[:2]))
+    return cv2.cvtColor(cv2.resize(frame, None, fx=scale, fy=scale,
+                                   interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+
+
+def box_shift(before, after, rect, reach):
+    """Where the content of a box went: (dx, dy), or None if it cannot be found again."""
+    x0, y0, x1, y1 = rect
+    height, width = before.shape
+    left, top = max(x0 - reach, 0), max(y0 - reach, 0)
+    patch = before[y0:y1, x0:x1]
+    window = after[top:min(y1 + reach, height), left:min(x1 + reach, width)]
+    if min(patch.shape) < 4 or patch.std() < 8:
+        return None
+    scores = cv2.matchTemplate(window, patch, cv2.TM_CCOEFF_NORMED)
+    _, best, _, (x, y) = cv2.minMaxLoc(scores)
+    if not best >= 0.7:
+        return None
+
+    def peak(values, i):
+        """Position of the maximum between the pixels (parabola through three values)."""
+        if not 0 < i < len(values) - 1:
+            return float(i)
+        a, b, c = values[i - 1:i + 2]
+        return i + (0.5 * (a - c) / (a - 2 * b + c) if a - 2 * b + c else 0.0)
+
+    return np.array((left + peak(scores[y], x) - x0, top + peak(scores[:, x], y) - y0))
+
+
+def measure_motion(before, after, detections, flow_engine):
+    """Set detection["motion"] to "fixed" (stands still while its surroundings move) or
+    "with background"; leave it unset if neither can be told.
+
+    The background shift comes from optical flow around the box; the text itself is searched
+    again as a patch, because flow smears thin lettering into its surroundings.
+    """
+    if min(before.shape) < 48 or cv2.absdiff(before, after).mean() > 40:
+        return
+    flow = flow_engine.calc(before, after, None)
+    background = cv2.magnitude(cv2.Sobel(before, cv2.CV_32F, 1, 0),
+                               cv2.Sobel(before, cv2.CV_32F, 0, 1)) > 80
+    height, width = before.shape
+    rects = [(np.array(d["box"]) * (width, height, width, height)).astype(int)
+             for d in detections]
+    for x0, y0, x1, y1 in rects:
+        background[y0:y1 + 1, x0:x1 + 1] = False
+    for detection, rect in zip(detections, rects):
+        x0, y0, x1, y1 = rect
+        pad = max(y1 - y0, 12)
+        around = (slice(max(y0 - pad, 0), y1 + pad), slice(max(x0 - pad, 0), x1 + pad))
+        outside = flow[around][background[around]]
+        # A background needs texture on two sides; a single neighbour (a logo) is not one.
+        sides = (background[max(y0 - pad, 0):y0, x0:x1], background[y1 + 1:y1 + pad, x0:x1],
+                 background[y0:y1, max(x0 - pad, 0):x0], background[y0:y1, x1 + 1:x1 + pad])
+        if len(outside) < 40 or sum(int(side.sum()) >= 10 for side in sides) < 2:
+            continue
+        shift = np.median(outside, axis=0)
+        speed = float(np.linalg.norm(shift))
+        if speed < FLOW_MOVING:
+            continue
+        own = box_shift(before, after, rect, int(speed) + 6)
+        if own is None:
+            continue
+        if np.linalg.norm(own) < 0.35 * speed:
+            detection["motion"] = "fixed"
+        elif np.linalg.norm(own - shift) < 0.35 * speed:
+            detection["motion"] = "with background"
+
+
 def reuse(cache, gray, rect):
     """The earlier reading of a line that sits at the same place with the same pixels."""
     for entry in cache:
@@ -97,11 +219,13 @@ def recognise(engine, frame, cache):
         rect = (int(x0), int(y0), int(x1), int(y1))
         entry = reuse(cache, gray, rect)
         if entry is None:
-            result = engine(crop_line(frame, quad), use_det=False, use_cls=False, use_rec=True)
+            crop = crop_line(frame, quad)
+            result = engine(crop, use_det=False, use_cls=False, use_rec=True)
             read = result.txts is not None and len(result.txts) > 0
             entry = {"rect": rect, "patch": gray[y0:y1, x0:x1].copy(),
                      "text": " ".join(result.txts[0].split()) if read else "",
-                     "score": float(result.scores[0]) if read else 0.0}
+                     "score": float(result.scores[0]) if read else 0.0,
+                     "converge": convergence(crop)}
         entries.append(entry)
         # Single characters are almost always texture mistaken for text.
         if entry["score"] < MIN_SCORE or len(normalise(entry["text"])) < 2:
@@ -109,7 +233,10 @@ def recognise(engine, frame, cache):
         found.append({"text": entry["text"], "score": entry["score"],
                       "box": [float(x0 / width), float(y0 / height),
                               float(x1 / width), float(y1 / height)],
-                      "contrast": float(gray[y0:y1, x0:x1].std())})
+                      "contrast": float(gray[y0:y1, x0:x1].std()),
+                      "quad": [[float(x / width), float(y / height)] for x, y in quad],
+                      "tilt": float(np.degrees(np.arctan2(*(quad[1] - quad[0])[::-1]))),
+                      "converge": entry["converge"]})
     cache[:] = entries
     return found
 
@@ -127,6 +254,8 @@ def sample_video(video, engine, fps, cuts):
         video_fps = 30.0
     pending_cuts = list(cuts)
     samples, previous_small, detections, cache = [], None, [], []
+    flow_engine = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+    gap, waiting = max(1, round(FLOW_GAP * video_fps)), None
     index, calls, time, next_sample = 0, 0, -1.0, 0.0
     while cap.grab():
         stamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
@@ -140,13 +269,21 @@ def sample_video(video, engine, fps, cuts):
         while pending_cuts and time >= pending_cuts[0] + 1.0 / video_fps - half_frame:
             pending_cuts.pop(0)
             after_cut = True
+        if after_cut:
+            waiting = None  # no motion measurement across a cut
+        partner = waiting is not None and index >= waiting[0]
+        if not (due or after_cut or partner):
+            continue
+        ok, frame = cap.retrieve()
+        if not ok:
+            continue
+        if partner:
+            measure_motion(waiting[1], flow_picture(frame), waiting[2], flow_engine)
+            waiting = None
         if not (due or after_cut):
             continue
         while next_sample - half_frame <= time:
             next_sample += 1.0 / fps
-        ok, frame = cap.retrieve()
-        if not ok:
-            continue
         scale = min(1.0, OCR_SIDE / max(frame.shape[:2]))
         if scale < 1.0:
             frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
@@ -157,7 +294,11 @@ def sample_video(video, engine, fps, cuts):
             detections = recognise(engine, frame, cache)
             previous_small = small
             calls += 1
-        samples.append((time, detections))
+        thumb = cv2.resize(small, (32, 32), interpolation=cv2.INTER_AREA)
+        copies = [dict(d, thumb=thumb) for d in detections]
+        samples.append((time, copies))
+        if copies:
+            waiting = (index + gap, flow_picture(frame), copies)
     cap.release()
     if not samples:
         raise ValueError(f"no frames in video: {video}")
@@ -289,16 +430,219 @@ def events_from(samples, duration):
         start = (samples[first - 1][0] + samples[first][0]) / 2 if first else 0.0
         end = ((samples[last][0] + samples[last + 1][0]) / 2
                if last + 1 < len(samples) else duration)
+        # The proof picture: a sample with the (nearly) complete text, closest to the middle.
+        middle = (start + end) / 2
+        index, shown = min(((i, o) for i, o in track
+                            if len(normalise(o["text"])) >= 0.85 * longest),
+                           key=lambda pair: abs(samples[pair[0]][0] - middle))
         event = {"start": round(start, 2), "end": round(end, 2), "text": best["text"],
-                 "box": [round(v, 3) for v in best["box"]],
+                 "box": [round(v, 3) for v in shown["box"]],
+                 "frame_time_s": round(samples[index][0], 3),
+                 "_track": [(samples[i][0], o) for i, o in track],
                  "appears": appearance(observations, first == 0),
                  "confidence": round(confidence, 2), "samples": len(track)}
+        if "quad" in shown:
+            event["quad"] = [[round(v, 3) for v in point] for point in shown["quad"]]
         if moves(observations[0]["box"], observations[-1]["box"]):
             event["box_start"] = [round(v, 3) for v in observations[0]["box"]]
             event["box_end"] = [round(v, 3) for v in observations[-1]["box"]]
         events.append(event)
     events.sort(key=lambda e: (e["start"], e["box"][1], e["box"][0]))
     return events
+
+
+def in_subtitle_zone(box):
+    return (box[1] + box[3]) / 2 > 0.8 and 0.35 < (box[0] + box[2]) / 2 < 0.65
+
+
+def usual_lane(events):
+    """Events in the line where this video keeps putting text (usually the subtitles)."""
+    def same_line(a, b):
+        ha, hb = a[3] - a[1], b[3] - b[1]
+        return (abs(a[1] + a[3] - b[1] - b[3]) / 2 <= 0.025
+                and abs(ha - hb) <= 0.25 * max(ha, hb)
+                and abs(a[0] + a[2] - b[0] - b[2]) / 2 <= 0.08)
+
+    lanes = [[e for e in events if same_line(seed["box"], e["box"])] for seed in events]
+    lanes = [lane for lane in lanes if len({words_of(e["text"]) for e in lane}) >= 4]
+    return {id(e) for e in max(lanes, key=len)} if lanes else set()
+
+
+def crosses_cut(track, cut):
+    """The same text stays at the same place while the picture behind it is replaced."""
+    before = [o for t, o in track if t < cut]
+    after = [o for t, o in track if t > cut + 0.02]
+    if not before or not after or "thumb" not in before[-1]:
+        return False
+    a, b = before[-1], after[0]
+    return (overlap(a["box"], b["box"]) > 0.85
+            and cv2.absdiff(a["thumb"], b["thumb"]).mean() > 20)
+
+
+def judge(event, cuts, lane):
+    """Layer of one event from the measurements: (layer, confidence, reasons)."""
+    track = event["_track"]
+    observations = [o for _, o in track]
+    evidence = []  # (weight, reason); positive speaks for overlay, negative for scene
+
+    motion = Counter(o["motion"] for o in observations if "motion" in o)
+    fixed, carried = motion["fixed"], motion["with background"]
+    if fixed != carried:
+        weight = 2.0 if abs(fixed - carried) >= 2 else 1.0
+        evidence.append((weight, "stays put while the background moves") if fixed > carried
+                        else (-weight, "moves together with the background"))
+
+    if any(event["start"] + 0.2 < c < event["end"] - 0.2 and crosses_cut(track, c)
+           for c in cuts):
+        evidence.append((2.0, "stays unchanged across a cut"))
+    elif any(abs(event["end"] - c) <= 0.25 for c in cuts):
+        evidence.append((-0.5, "disappears at a cut (weak hint)"))
+
+    converge = float(np.median([o.get("converge", 0.0) for o in observations]))
+    tilts = [abs(o["tilt"]) for o in observations if "tilt" in o]
+    tilt = float(np.median(tilts)) if tilts else None
+    if converge > 7:
+        evidence.append((-2.0, "lettering is distorted in perspective"))
+    elif tilt is not None and tilt > 4:
+        evidence.append((-1.0, "lettering is tilted"))
+
+    if event["appears"] == "word by word":
+        evidence.append((1.5, "appears word by word"))
+    elif event["appears"] == "builds up":
+        evidence.append((1.5, "builds up letter by letter"))
+    elif event["appears"] == "fades in":
+        evidence.append((1.0, "fades in"))
+    if id(event) in lane:
+        evidence.append((1.5, "in the line where this video keeps putting text"))
+    if in_subtitle_zone(event["box"]):
+        evidence.append((0.5, "in the usual subtitle zone (weak hint)"))
+    if tilt is not None and tilt < 1.5 and not any(w <= -1 for w, _ in evidence):
+        evidence.append((0.25, "level and undistorted (weak hint)"))
+
+    score = sum(w for w, _ in evidence)
+    for_scene = -sum(w for w, _ in evidence if w <= -1)
+    for_overlay = sum(w for w, _ in evidence if w >= 1)
+    reasons = [r for _, r in evidence]
+    if lane and id(event) not in lane:
+        reasons.append("not where the text of this video usually is")
+    if min(for_scene, for_overlay) >= 1.5:
+        return "unknown", 0.0, reasons + ["measurements contradict each other"]
+    if abs(score) < 1.5:
+        return "unknown", 0.0, reasons or ["nothing measurable"]
+    confidence = 0.45 + 0.1 * abs(score) - 0.1 * min(for_scene, for_overlay)
+    return ("overlay" if score > 0 else "scene"), round(min(0.9, confidence), 2), reasons
+
+
+def add_layers(events, cuts):
+    lane = usual_lane(events)
+    for number, event in enumerate(events, 1):
+        layer, confidence, reasons = judge(event, cuts, lane)
+        event.update(id=number, layer=layer, layer_confidence=confidence,
+                     layer_reasons=reasons)
+    for event in events:
+        del event["_track"]
+
+
+def proof_choice(events):
+    """The events that get a picture: large text that stays, new words before repeats."""
+    seen, weights = set(), {}
+    for e in events:
+        words = words_of(e["text"])
+        weights[id(e)] = ((e["box"][3] - e["box"][1]) * min(e["end"] - e["start"], 4.0)
+                          * e["confidence"] * (0.3 if words in seen else 1.0))
+        seen.add(words)
+    best = sorted(events, key=lambda e: weights[id(e)], reverse=True)[:MAX_PROOFS]
+    return sorted(best, key=lambda e: e["frame_time_s"])
+
+
+def save_jpg(path, picture, quality=70):
+    # cv2.imwrite fails silently on paths with umlauts or other non-ASCII characters.
+    ok, data = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise ValueError(f"cannot encode picture: {path}")
+    path.write_bytes(data.tobytes())
+
+
+def shrink(picture, side):
+    scale = min(1.0, side / max(picture.shape[:2]))
+    return cv2.resize(picture, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+
+def mark(frame, event):
+    """The frame with the box of the event and its number."""
+    picture = frame.copy()
+    height, width = picture.shape[:2]
+    colour = COLOURS[event["layer"]]
+    quad = np.int32(np.round(np.array(event["quad"]) * (width, height)))
+    cv2.polylines(picture, [quad], True, colour, 2, cv2.LINE_AA)
+    label = str(event["id"])
+    (w, h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+    x = int(np.clip(quad[:, 0].min(), 0, max(width - w - 6, 0)))
+    # Above the box, or below it if there is no room, so the text stays visible.
+    y = int(quad[:, 1].min()) - h - 10
+    if y < 0:
+        y = int(min(quad[:, 1].max() + 4, height - h - 8))
+    cv2.rectangle(picture, (x, y), (x + w + 6, y + h + 8), colour, -1)
+    cv2.putText(picture, label, (x + 3, y + h + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0),
+                2, cv2.LINE_AA)
+    return picture
+
+
+def overview(cells):
+    """Grid of the marked frames; cells is a list of (picture, caption)."""
+    cell_h = max(p.shape[0] for p, _ in cells)
+    cell_w = max(max(p.shape[1] for p, _ in cells), 190)
+    columns = min(len(cells), max(3, CELL_SIDE * 5 // cell_w))
+    rows = (len(cells) + columns - 1) // columns
+    sheet = np.full((rows * (cell_h + 24), columns * (cell_w + 6), 3), 24, np.uint8)
+    for n, (picture, caption) in enumerate(cells):
+        x, y = n % columns * (cell_w + 6), n // columns * (cell_h + 24)
+        sheet[y:y + picture.shape[0], x:x + picture.shape[1]] = picture
+        cv2.putText(sheet, caption, (x + 3, y + cell_h + 17), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                    (235, 235, 235), 1, cv2.LINE_AA)
+    return sheet
+
+
+def write_proofs(video, outdir, events):
+    """Second pass over the video: marked pictures for the chosen events."""
+    folder = outdir / PROOF_DIR
+    # Pictures of an earlier run would no longer belong to their numbers.
+    for old in folder.glob("*.jpg"):
+        if re.fullmatch(r"\d{3,}\.jpg", old.name):
+            old.unlink()
+    (outdir / OVERVIEW).unlink(missing_ok=True)
+    pending = [e for e in proof_choice(events) if "quad" in e]
+    if not pending:
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    cap = cv2.VideoCapture(str(video))
+    video_fps = cap.get(cv2.CAP_PROP_FPS)
+    if not 0 < video_fps < 1000:
+        video_fps = 30.0
+    index, time, cells = 0, -1.0, []
+    while pending and cap.grab():
+        # Same clock as in sample_video, so the very frame that was read is found again.
+        stamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+        time = stamp if stamp > time else max(index / video_fps, time + 1.0 / video_fps)
+        index += 1
+        due = time + 0.5 / video_fps
+        if pending[0]["frame_time_s"] > due:
+            continue
+        ok, frame = cap.retrieve()
+        if not ok:
+            continue
+        frame = shrink(frame, PROOF_SIDE)
+        while pending and pending[0]["frame_time_s"] <= due:
+            event = pending.pop(0)
+            picture = mark(frame, event)
+            name = f"{event['id']:03d}.jpg"
+            save_jpg(folder / name, picture)
+            event["proof_image"] = f"{PROOF_DIR}/{name}"
+            cells.append((shrink(picture, CELL_SIDE),
+                          f"#{event['id']}  {event['frame_time_s']:.1f}s  {event['layer']}"))
+    cap.release()
+    if cells:
+        save_jpg(outdir / OVERVIEW, overview(cells))
 
 
 def position(box):
@@ -309,14 +653,17 @@ def position(box):
 
 
 def markdown(data):
-    lines = ["# On-screen text", "", NOTE, "",
+    lines = ["# On-screen text", "", LAYER_NOTE, "", NOTE, "",
              f"Video length {data['duration']:.1f} s, sampled {data['fps']:g} times per second "
              f"(times are accurate to about {0.5 / data['fps']:.1f} s or worse). "
-             "Box = x0,y0,x1,y1 as fractions of the frame (0,0 = top left).", ""]
+             "Box = x0,y0,x1,y1 as fractions of the frame (0,0 = top left). Layer: overlay = "
+             "put on top of the picture, scene = part of the filmed or drawn world (sign, "
+             f"poster, screen, clothing). Proof pictures are in {PROOF_DIR}/, all together in "
+             f"{OVERVIEW}.", ""]
     if not data["events"]:
         return "\n".join(lines + ["No text found.", ""])
-    lines += ["| Time (s) | Position | Box | Appears | Conf. | Text |",
-              "|---|---|---|---|---|---|"]
+    lines += ["| # | Time (s) | Position | Box | Appears | Conf. | Layer | Proof | Text |",
+              "|---|---|---|---|---|---|---|---|---|"]
     shown = data["events"]
     if len(shown) > MD_ROWS:
         # Keep what a viewer notices most: large text that stays.
@@ -334,24 +681,29 @@ def markdown(data):
             box = " -> ".join(",".join(f"{v:.2f}" for v in e[key])
                               for key in ("box_start", "box_end"))
         text = e["text"].replace("|", "\\|")
-        lines.append(f"| {e['start']:.1f}-{e['end']:.1f} | {where} | {box} | {e['appears']} "
-                     f"| {e['confidence']:.2f} | {text} |")
+        proof = e.get("proof_image", "-").rsplit("/", 1)[-1]
+        lines.append(f"| {e['id']} | {e['start']:.1f}-{e['end']:.1f} | {where} | {box} "
+                     f"| {e['appears']} | {e['confidence']:.2f} | {e['layer']} | {proof} "
+                     f"| {text} |")
     return "\n".join(lines + [""])
 
 
 def textbild(video, outdir, fps=3.0, engine=None):
-    """Write text.json and text.md. Returns the data, or None without RapidOCR."""
+    """Write text.json, text.md and the proof pictures. Returns the data, or None without RapidOCR."""
     if not fps > 0:
         raise ValueError("fps must be positive")
     engine = engine or load_engine()
     if engine is None:
         return None
     outdir = Path(outdir)
-    samples, duration, calls = sample_video(video, engine, fps, read_cuts(outdir))
+    cuts = read_cuts(outdir)
+    samples, duration, calls = sample_video(video, engine, fps, cuts)
     data = {"note": NOTE, "duration": round(duration, 2), "fps": fps,
             "frames_sampled": len(samples), "ocr_calls": calls,
             "events": events_from(samples, duration)}
+    add_layers(data["events"], cuts)
     outdir.mkdir(parents=True, exist_ok=True)
+    write_proofs(video, outdir, data["events"])
     (outdir / "text.json").write_text(json.dumps(data, ensure_ascii=False, indent=1),
                                       encoding="utf-8")
     (outdir / "text.md").write_text(markdown(data), encoding="utf-8")

@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from textbild import events_from, load_engine, normalise, textbild
+from textbild import COLOURS, events_from, load_engine, normalise, textbild
 
 FPS, W, H = 20, 960, 540
 FEHLER, ANZAHL = [], [0]
@@ -59,6 +59,95 @@ def pruefe_zeit_box(e, name, start, ende, box):
     mitte = ((ist[0] + ist[2]) / 2, (ist[1] + ist[3]) / 2)
     pruefe(box[0] <= mitte[0] <= box[2] and box[1] <= mitte[1] <= box[3],
            f"{name}: Box {ist} liegt nicht in {box}")
+
+
+def ebenen_video(pfad):
+    """3 s: the background (with a sign) moves left, one text stays put on top of it."""
+    zufall = np.random.default_rng(1)
+    welt = cv2.resize(zufall.integers(40, 160, (H // 12, (W + 360) // 12), np.uint8),
+                      (W + 360, H), interpolation=cv2.INTER_CUBIC)
+    welt = cv2.cvtColor(welt, cv2.COLOR_GRAY2BGR)
+    cv2.rectangle(welt, (380, 180), (900, 320), (200, 200, 200), -1)
+    cv2.putText(welt, "CENTRAL STATION", (400, 270), cv2.FONT_HERSHEY_DUPLEX, 1.6, (20, 20, 20),
+                3, cv2.LINE_AA)
+    aus = cv2.VideoWriter(pfad, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    assert aus.isOpened()
+    for k in range(3 * FPS):
+        links = k * 100 // FPS
+        bild = welt[:, links:links + W].copy()
+        schreibe(bild, "DAILY UPDATE", 320, 470)
+        aus.write(bild)
+    aus.release()
+
+
+def schraeg_video(pfad):
+    """A line seen at an angle: tall on the left, low on the right."""
+    flach = np.full((H, W, 3), 30, np.uint8)
+    cv2.putText(flach, "OPEN ALL NIGHT", (80, 300), cv2.FONT_HERSHEY_DUPLEX, 3, (235,) * 3, 6,
+                cv2.LINE_AA)
+    ecken = np.float32([[60, 210], [800, 210], [800, 320], [60, 320]])
+    ziel = np.float32([[60, 150], [800, 240], [800, 300], [60, 390]])
+    bild = cv2.warpPerspective(flach, cv2.getPerspectiveTransform(ecken, ziel), (W, H),
+                               borderMode=cv2.BORDER_REPLICATE)
+    aus = cv2.VideoWriter(pfad, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    assert aus.isOpened()
+    for _ in range(2 * FPS):
+        aus.write(bild)
+    aus.release()
+
+
+def lies_bild(pfad):
+    return cv2.imdecode(np.frombuffer(pfad.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+
+
+def pruefe_beleg(ordner, e, farbe):
+    """The proof picture exists and its box outline has the layer colour where the text is."""
+    if "proof_image" not in e:
+        pruefe(False, f"kein Beleg-Bild: {e['text']}")
+        return
+    bild = lies_bild(ordner / e["proof_image"])
+    pruefe(bild is not None and max(bild.shape[:2]) == 640, f"Beleg {e['proof_image']}")
+    h, b = bild.shape[:2]
+    ecken = np.array(e["quad"]) * (b, h)
+    for a, z in zip(ecken, np.roll(ecken, -1, axis=0)):
+        x, y = np.round((a + z) / 2).astype(int)
+        nah = bild[max(y - 3, 0):y + 4, max(x - 3, 0):x + 4].reshape(-1, 3).astype(int)
+        pruefe((np.abs(nah - farbe).sum(axis=1) < 150).any(),
+               f"Box-Rahmen fehlt bei {x},{y}: {e['text']}")
+    mitte = ecken.mean(axis=0) / (b, h)
+    pruefe(e["box"][0] < mitte[0] < e["box"][2] and e["box"][1] < mitte[1] < e["box"][3],
+           f"Ecken passen nicht zur Box: {e}")
+
+
+def pruefe_ebenen(engine, t):
+    video, ziel = str(Path(t) / "e.mp4"), Path(t) / "Ebenen ä"
+    ebenen_video(video)
+    daten = textbild(video, ziel, engine=engine)
+    fest = finde(daten["events"], "DAILY UPDATE")
+    schild = finde(daten["events"], "CENTRAL STATION")
+    if fest and schild:
+        pruefe(fest["layer"] == "overlay", f"Overlay: {fest['layer']} {fest['layer_reasons']}")
+        pruefe(schild["layer"] == "scene", f"Schild: {schild['layer']} {schild['layer_reasons']}")
+        pruefe_beleg(ziel, fest, COLOURS["overlay"])
+        pruefe_beleg(ziel, schild, COLOURS["scene"])
+        x, y = (schild["box"][0] + schild["box"][2]) / 2, (schild["box"][1] + schild["box"][3]) / 2
+        # The sign text is centred at world x ~ 590, y ~ 255 and moves 100 px per second.
+        soll = (590 - 100 * schild["frame_time_s"]) / W
+        pruefe(abs(x - soll) < 0.05 and abs(y - 255 / H) < 0.05,
+               f"Beleg-Box falsch: {x:.2f},{y:.2f} statt {soll:.2f}")
+    pruefe(lies_bild(ziel / "text_uebersicht.jpg") is not None, "Kontaktbogen fehlt")
+    md = (ziel / "text.md").read_text(encoding="utf-8")
+    pruefe("Layer is a measured guess" in md and "| Layer | Proof |" in md and ".jpg" in md,
+           "text.md ohne Ebene/Beleg")
+
+    video = str(Path(t) / "s.mp4")
+    schraeg_video(video)
+    daten = textbild(video, Path(t) / "schraeg", engine=engine)
+    pruefe(bool(daten["events"]), "schraeger Text nicht gelesen")
+    for e in daten["events"]:
+        pruefe(e["layer"] != "overlay" or e["layer_confidence"] < 0.6,
+               f"schraeger Text als Overlay: {e}")
+        print("Schraeger Text:", e["layer"], e["layer_reasons"])
 
 
 def pruefe_sprecher():
@@ -111,6 +200,8 @@ def main():
             pruefe(d["appears"] in ("fades in", "unknown"), f"D: {d['appears']}")
             print("D (Einblenden) erkannt als:", d["appears"])
         pruefe(len(ereignisse) == 4, f"4 Ereignisse erwartet: {[e['text'] for e in ereignisse]}")
+
+        pruefe_ebenen(engine, t)
 
         leer = str(Path(t) / "leer.mp4")
         aus = cv2.VideoWriter(leer, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (64, 48))
