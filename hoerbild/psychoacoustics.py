@@ -1,18 +1,17 @@
-# Aus Hoerbild uebernommen (https://github.com/clean09/hoerbild, MIT-Lizenz). Nur der Analyse-Kern: keine Oberflaeche,
-# kein Player, kein Lyrics-Download, kein Netzwerk. Vom Original abweichend: Importe als Paket, ohne Zeichen-/Kommandozeilenteil.
+# Taken from Hoerbild (https://github.com/clean09/hoerbild, MIT license). Only the analysis core: no interface,
+# no player, no lyrics download, no networking. Differs from the original: imported as a package, without the drawing/command-line part.
 """
-psychoacoustics.py – Analyse-Kern
+psychoacoustics.py – analysis core
 
-Wandelt eine Audiodatei (MP3, WAV, FLAC, OGG ...) in Merkmale um, die sich an
-der menschlichen Hörwahrnehmung orientieren, und bereitet sie als Eingabe für
-neuronale Netze (CNN/Transformer) auf.
+Turns an audio file (MP3, WAV, FLAC, OGG ...) into features modelled on human
+hearing and prepares them as input for neural networks (CNN/Transformer).
 
 Pipeline:
-    1. Laden (Mono, feste Sample-Rate)
-    2. STFT + A-Gewichtung (Kurven gleicher Lautheit, angenähert)
-    3. Mel-Spektrogramm + Dezibel-Skala
-    4. Chromagramm (12 Halbtöne, oktavunabhängig)
-    5. Onset-Stärke, Tempo (BPM), Beat-Positionen
+    1. Load (mono, fixed sample rate)
+    2. STFT + A-weighting (equal-loudness curves, approximated)
+    3. Mel spectrogram + decibel scale
+    4. Chromagram (12 semitones, octave-independent)
+    5. Onset strength, tempo (BPM), beat positions
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ import soundfile as sf
 
 log = logging.getLogger("psychoacoustics")
 
-# Typ für Fortschritts-Rückmeldungen: (Anteil 0..1, Text)
+# Type for progress callbacks: (fraction 0..1, text)
 ProgressFn = Callable[[float, str], None]
 
 
@@ -37,79 +36,79 @@ def _noop(_p: float, _msg: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Konfiguration und Ergebnis-Container
+# Configuration and result containers
 # --------------------------------------------------------------------------- #
 @dataclass
 class FeatureConfig:
-    """Alle Parameter an einer Stelle. Gleiche hop_length für alle Features,
-    damit die Zeitachsen (Frames) exakt übereinanderliegen."""
-    sr: int = 22050            # Ziel-Sample-Rate in Hz
-    mono: bool = True          # Stereo -> Mono mischen
-    n_fft: int = 2048          # FFT-Fenster (~93 ms bei 22050 Hz)
-    hop_length: int = 512      # Schrittweite (~23 ms)
-    n_mels: int = 128          # Anzahl Mel-Bänder
-    fmin: float = 20.0         # untere Hörgrenze
+    """All parameters in one place. Same hop_length for all features,
+    so that the time axes (frames) line up exactly."""
+    sr: int = 22050            # target sample rate in Hz
+    mono: bool = True          # mix stereo -> mono
+    n_fft: int = 2048          # FFT window (~93 ms at 22050 Hz)
+    hop_length: int = 512      # hop size (~23 ms)
+    n_mels: int = 128          # number of mel bands
+    fmin: float = 20.0         # lower limit of hearing
     fmax: Optional[float] = None  # None = Nyquist (sr/2)
-    top_db: float = 80.0       # Dynamikbereich für die dB-Umrechnung
-    a_weighting: bool = True   # A-Gewichtung an/aus (zum Vergleich)
-    offset: float = 0.0        # Startpunkt in Sekunden
-    max_duration: Optional[float] = None  # Sekunden, None = ganze Datei
+    top_db: float = 80.0       # dynamic range for the dB conversion
+    a_weighting: bool = True   # A-weighting on/off (for comparison)
+    offset: float = 0.0        # start point in seconds
+    max_duration: Optional[float] = None  # seconds, None = whole file
 
 
 @dataclass
 class PerceptualFeatures:
-    mel_db: np.ndarray          # (n_mels, T) Mel-Spektrogramm in dB
-    chroma: np.ndarray          # (12, T) Chromagramm
-    onset_env: np.ndarray       # (T,) Onset-Stärke
-    tempo_bpm: float            # globales Tempo
-    beat_frames: np.ndarray     # Beat-Positionen als Frame-Index
-    beat_times: np.ndarray      # Beat-Positionen in Sekunden
+    mel_db: np.ndarray          # (n_mels, T) mel spectrogram in dB
+    chroma: np.ndarray          # (12, T) chromagram
+    onset_env: np.ndarray       # (T,) onset strength
+    tempo_bpm: float            # global tempo
+    beat_frames: np.ndarray     # beat positions as frame indices
+    beat_times: np.ndarray      # beat positions in seconds
     sr: int
     hop_length: int
     duration_s: float
-    y: Optional[np.ndarray] = None   # vorverarbeitetes Signal (für WAV-Export)
+    y: Optional[np.ndarray] = None   # preprocessed signal (for WAV export)
     meta: dict = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
-# 1. Laden
+# 1. Loading
 # --------------------------------------------------------------------------- #
 def load_audio(path: Path, cfg: FeatureConfig) -> Tuple[np.ndarray, int]:
-    """Lädt die Datei als Mono-Signal mit fester Sample-Rate."""
+    """Loads the file as a mono signal with a fixed sample rate."""
     path = Path(path)
     if not path.exists():
-        raise FileNotFoundError(f"Datei nicht gefunden: {path}")
+        raise FileNotFoundError(f"File not found: {path}")
     if not path.is_file():
-        raise IsADirectoryError(f"Kein Dateipfad: {path}")
+        raise IsADirectoryError(f"Not a file path: {path}")
     if path.stat().st_size == 0:
-        raise ValueError(f"Datei ist leer: {path}")
+        raise ValueError(f"File is empty: {path}")
 
     try:
         y, sr = librosa.load(str(path), sr=cfg.sr, mono=cfg.mono,
                              offset=cfg.offset, duration=cfg.max_duration)
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(
-            f"Audio konnte nicht dekodiert werden: {exc}") from exc
+            f"Could not decode audio: {exc}") from exc
 
-    if y.ndim > 1:  # falls mono=False gewählt wurde
+    if y.ndim > 1:  # if mono=False was chosen
         y = np.mean(y, axis=0)
     if y.size < cfg.n_fft:
-        raise ValueError("Das Signal ist zu kurz für eine Analyse.")
+        raise ValueError("The signal is too short to analyse.")
     if not np.all(np.isfinite(y)):
         y = np.nan_to_num(y)
     return y.astype(np.float32), sr
 
 
 # --------------------------------------------------------------------------- #
-# 2. A-Gewichtung
+# 2. A-weighting
 # --------------------------------------------------------------------------- #
 def perceptual_weighted_power(y: np.ndarray, sr: int,
                               cfg: FeatureConfig) -> np.ndarray:
-    """STFT-Leistungsspektrum mit A-Gewichtung.
+    """STFT power spectrum with A-weighting.
 
-    Die A-Kurve nähert die 40-phon-Kurve gleicher Lautheit (ISO 226) an:
-    tiefe (< ~500 Hz) und sehr hohe (> ~10 kHz) Frequenzen werden gedämpft,
-    1–5 kHz (größte Empfindlichkeit des Ohrs) bleibt nahezu unverändert.
+    The A curve approximates the 40-phon equal-loudness curve (ISO 226):
+    low (< ~500 Hz) and very high (> ~10 kHz) frequencies are attenuated,
+    1–5 kHz (where the ear is most sensitive) stays almost unchanged.
     """
     stft = librosa.stft(y, n_fft=cfg.n_fft, hop_length=cfg.hop_length,
                         window="hann", center=True)
@@ -127,7 +126,7 @@ def perceptual_weighted_power(y: np.ndarray, sr: int,
 # --------------------------------------------------------------------------- #
 def mel_spectrogram_db(weighted_power: np.ndarray, sr: int,
                        cfg: FeatureConfig) -> np.ndarray:
-    """Mel-Skala (wahrgenommene Tonhöhe) + Log-Skala (wahrgenommene Lautheit)."""
+    """Mel scale (perceived pitch) + log scale (perceived loudness)."""
     mel = librosa.feature.melspectrogram(
         S=weighted_power, sr=sr, n_fft=cfg.n_fft, n_mels=cfg.n_mels,
         fmin=cfg.fmin, fmax=cfg.fmax or sr / 2, power=2.0)
@@ -138,20 +137,20 @@ def mel_spectrogram_db(weighted_power: np.ndarray, sr: int,
 # 4. Chroma
 # --------------------------------------------------------------------------- #
 def chromagram(y: np.ndarray, sr: int, cfg: FeatureConfig) -> np.ndarray:
-    """12 Tonklassen. Vorher harmonischen Anteil abtrennen (HPSS), damit
-    Schlagzeug die Akkorderkennung nicht verwischt."""
+    """12 pitch classes. The harmonic part is separated first (HPSS) so that
+    drums do not blur chord recognition."""
     y_harm = librosa.effects.harmonic(y, margin=3.0)
     try:
         return librosa.feature.chroma_cqt(y=y_harm, sr=sr,
                                           hop_length=cfg.hop_length)
     except Exception as exc:  # noqa: BLE001
-        log.warning("chroma_cqt fehlgeschlagen (%s), nutze chroma_stft.", exc)
+        log.warning("chroma_cqt failed (%s), using chroma_stft.", exc)
         return librosa.feature.chroma_stft(y=y_harm, sr=sr, n_fft=cfg.n_fft,
                                            hop_length=cfg.hop_length)
 
 
 # --------------------------------------------------------------------------- #
-# 5. Rhythmus
+# 5. Rhythm
 # --------------------------------------------------------------------------- #
 def rhythm_features(y: np.ndarray, sr: int, cfg: FeatureConfig):
     onset_env = librosa.onset.onset_strength(y=y, sr=sr,
@@ -159,7 +158,7 @@ def rhythm_features(y: np.ndarray, sr: int, cfg: FeatureConfig):
     tempo, beat_frames = librosa.beat.beat_track(
         onset_envelope=onset_env, sr=sr, hop_length=cfg.hop_length,
         units="frames")
-    tempo_bpm = float(np.atleast_1d(tempo)[0])  # neuere librosa: Array
+    tempo_bpm = float(np.atleast_1d(tempo)[0])  # newer librosa: array
     beat_times = librosa.frames_to_time(beat_frames, sr=sr,
                                         hop_length=cfg.hop_length)
     return onset_env, tempo_bpm, np.asarray(beat_frames), beat_times
@@ -170,28 +169,28 @@ def rhythm_features(y: np.ndarray, sr: int, cfg: FeatureConfig):
 # --------------------------------------------------------------------------- #
 def extract_features(path: Path, cfg: FeatureConfig,
                      progress: ProgressFn = _noop) -> PerceptualFeatures:
-    progress(0.05, "Lade Audio …")
+    progress(0.05, "Loading audio …")
     y, sr = load_audio(path, cfg)
     duration = len(y) / sr
 
-    progress(0.25, "STFT + A-Gewichtung …")
+    progress(0.25, "STFT + A-weighting …")
     weighted = perceptual_weighted_power(y, sr, cfg)
 
-    progress(0.40, "Mel-Spektrogramm …")
+    progress(0.40, "Mel spectrogram …")
     mel_db = mel_spectrogram_db(weighted, sr, cfg)
 
-    progress(0.55, "Chromagramm (Harmonie) …")
+    progress(0.55, "Chromagram (harmony) …")
     chroma = chromagram(y, sr, cfg)
 
     progress(0.80, "Onsets, Tempo, Beats …")
     onset_env, tempo, beat_frames, beat_times = rhythm_features(y, sr, cfg)
 
-    # Alle Zeitachsen auf gleiche Länge bringen
+    # bring all time axes to the same length
     t = min(mel_db.shape[-1], chroma.shape[-1], onset_env.shape[-1])
     mel_db, chroma, onset_env = mel_db[:, :t], chroma[:, :t], onset_env[:t]
     keep = beat_frames < t
 
-    progress(1.0, "Fertig")
+    progress(1.0, "Done")
     return PerceptualFeatures(
         mel_db=mel_db.astype(np.float32),
         chroma=chroma.astype(np.float32),
@@ -206,13 +205,13 @@ def extract_features(path: Path, cfg: FeatureConfig,
 
 
 # --------------------------------------------------------------------------- #
-# NN-Aufbereitung und Export
+# Preparation for neural networks and export
 # --------------------------------------------------------------------------- #
 def to_model_input(feats: PerceptualFeatures,
                    layout: str = "cnn") -> dict[str, np.ndarray]:
     """cnn:         mel (1, n_mels, T), chroma (1, 12, T)
     transformer: mel (T, n_mels),    chroma (T, 12)
-    Dazu: onset (T,), beat_mask (T,), tempo_bpm (1,). Alles auf [0, 1]."""
+    Plus: onset (T,), beat_mask (T,), tempo_bpm (1,). All in [0, 1]."""
     mel = (feats.mel_db - feats.mel_db.min()) / (np.ptp(feats.mel_db) + 1e-8)
     chroma = feats.chroma
     onset = feats.onset_env / (feats.onset_env.max() + 1e-8)
@@ -224,7 +223,7 @@ def to_model_input(feats: PerceptualFeatures,
     elif layout == "cnn":
         mel_out, chroma_out = mel[np.newaxis], chroma[np.newaxis]
     else:
-        raise ValueError(f"Unbekanntes Layout: {layout!r}")
+        raise ValueError(f"Unknown layout: {layout!r}")
 
     return {"mel": mel_out.astype(np.float32),
             "chroma": chroma_out.astype(np.float32),
@@ -246,5 +245,5 @@ def save_npz(feats: PerceptualFeatures, model_input: dict, out: Path) -> None:
 
 def save_wav(feats: PerceptualFeatures, out: Path) -> None:
     if feats.y is None:
-        raise ValueError("Kein Signal vorhanden.")
+        raise ValueError("No signal available.")
     sf.write(str(out), feats.y, feats.sr)
