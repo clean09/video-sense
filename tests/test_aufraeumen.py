@@ -75,6 +75,21 @@ with tempfile.TemporaryDirectory() as t:
     loesche(p)
     assert rest(p) == ["notiz.txt"], "kein Ausgabeordner"
 
+# Ergebnisse von textbild.py: eigene Dateien verschwinden, fremde bleiben, text.json allein macht keinen Ausgabeordner.
+TEXT = ["text.json", "text.md", "text_uebersicht.jpg", "text_belege/a.jpg"]
+with tempfile.TemporaryDirectory() as t:
+    p = ordner(t, "text", ["bericht.md", *TEXT, "urlaub.mp4"])
+    loesche(p)
+    assert rest(p) == ["urlaub.mp4"], rest(p)
+
+    p = ordner(t, "text_bilder", ["bericht.md", *TEXT, "text_uebersicht_alt.jpg"])
+    loesche(p, nur_bilder=True)
+    assert rest(p) == ["bericht.md", "text.json", "text.md", "text_belege/a.jpg", "text_uebersicht_alt.jpg"], rest(p)
+
+    p = ordner(t, "nur_text", TEXT)
+    loesche(p)
+    assert rest(p) == sorted(TEXT), "ohne anker.json oder bericht.md kein Ausgabeordner"
+
 # Ungueltige Aufrufe duerfen auch alte Ausgaben nicht anfassen.
 with tempfile.TemporaryDirectory() as t:
     aufraeumen.WURZEL = Path(t)
