@@ -1,0 +1,4 @@
+# Optional: reading on-screen text (textbild.py).
+# 3.10 is the first version that depends on opencv-python-headless, like requirements.txt.
+rapidocr>=3.10
+onnxruntime

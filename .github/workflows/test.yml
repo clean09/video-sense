@@ -37,7 +37,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ffmpeg
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r requirements-ocr.txt
       - name: Tests with checks
         shell: bash
         run: |
@@ -67,6 +67,7 @@ jobs:
           python tests/test_bewegungsbild.py
           python tests/test_wechselbild.py
           python tests/test_wandern.py
+          python tests/test_textbild.py
           python ab/tests/test_geschmack.py
           python ab/tests/test_server.py
           python ab/tests/test_clips_schneiden.py
