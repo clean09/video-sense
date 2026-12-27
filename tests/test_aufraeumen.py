@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import aufraeumen
 from aufraeumen import loesche
 
-ERZEUGT = ["anker.json", "bericht.md", "motion.json", "motion.md", "cache.json", "strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png",
+ERZEUGT = ["anker.json", "bericht.md", "motion.json", "motion.md", "cache.json", "text.json", "text.md",
+           "text_uebersicht.jpg", "text_belege/a.jpg", "strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png",
            "streifen/szene_01.jpg", "uebergaenge/schnitt_01.jpg", "spuren/szene_01.jpg",
            "bewegungsbilder/a/versteckt_karte.png"]
 
@@ -73,7 +74,7 @@ with tempfile.TemporaryDirectory() as t:
 
     p = ordner(t, "bilder", ERZEUGT + eigene)
     loesche(p, nur_bilder=True)
-    assert rest(p) == sorted(eigene + ["anker.json", "bericht.md", "motion.json", "motion.md"]), rest(p)
+    assert rest(p) == sorted(eigene + ["anker.json", "bericht.md", "motion.json", "motion.md", "text.json", "text.md"]), rest(p)
 
     p = ordner(t, "fremd", ["notiz.txt"])
     loesche(p)
@@ -114,7 +115,7 @@ with tempfile.TemporaryDirectory() as t:
         assert rest(alt) == sorted(ERZEUGT), argumente
 
     aufruf("--aelter-als", "7.5", "--nur-bilder")
-    assert rest(alt) == ["anker.json", "bericht.md", "motion.json", "motion.md"]
+    assert rest(alt) == ["anker.json", "bericht.md", "motion.json", "motion.md", "text.json", "text.md"]
     neu = ordner(t, "neu", ERZEUGT)
     aufruf(str(alt), str(neu))
     assert not alt.exists() and not neu.exists()

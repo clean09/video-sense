@@ -61,6 +61,15 @@ class MotionAbschnittTest(unittest.TestCase):
         self.assertNotIn("Jumps in motion energy", teil)
         self.assertNotIn("third note", teil)
 
+    def test_one_tempo_and_one_share_of_cuts_on_the_beat(self):
+        ton = {"tempo_bpm": 119.0, "schnitte_auf_beat": {"anteil": 0.9, "toleranz_s": 0.08}}
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = erleben.schreibe_bericht("test.mp4", Path(tmp), dict(ANKER, ton=ton), None, None, MOTION)
+            text = pfad.read_text(encoding="utf-8")
+        self.assertIn("- Musik: etwa 120.0 BPM, 50 % der Schnitte sitzen auf dem Beat (+-50 ms)", text)
+        self.assertNotIn("119.0", text)
+        self.assertNotIn("90 %", text)
+
     def test_without_beat(self):
         text = self.bericht(dict(MOTION, timing=None))
         self.assertIn("Beat timing: not measured", text)

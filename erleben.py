@@ -975,7 +975,16 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
     # ANGABEN ist schon geprueft; eine quelle.json im Ordner kann zu einem anderen Video gehoeren.
     z[6:6] = angaben_zeilen(None)
     if ton:
-        if ton.get("tempo_bpm"):
+        timing = (motion or {}).get("timing")
+        if timing:
+            # One figure per report: motion.py measured tempo and cuts on the beat too, with another tolerance.
+            schnitt = timing["summary"].get("cuts") or {}
+            zeile = f"- Musik: etwa {timing['tempo_bpm']} BPM"
+            if schnitt.get("count"):
+                zeile += (f", {round(100 * schnitt['on_quarter_share'])} % der Schnitte sitzen auf dem Beat "
+                          f"(+-{timing['tolerance_ms']} ms)")
+            zeile += " (massgeblich, wie 'Motion timing'; die Musikanalyse schaetzt den Puls getrennt)"
+        elif ton.get("tempo_bpm"):
             zeile = f"- Musik: etwa {ton['tempo_bpm']} BPM"
             anteil = (ton.get("schnitte_auf_beat") or {}).get("anteil")
             if anteil is not None:
