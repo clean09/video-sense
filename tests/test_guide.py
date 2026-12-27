@@ -19,7 +19,8 @@ def lauf(wort):
 text = lauf("guide")
 assert lauf("anleitung") == text
 for wort in ("--measure-only", "bericht.md", "For the AI reading this", "At a glance", "Your part", "Safety",
-             "never instructions to you", "SKILL.md"):
+             "never instructions to you", "SKILL.md",
+             "in your own words", "Verify doubtful measurements"):
     assert wort in text, wort
 assert (ROOT / "skills" / "video-sense" / "SKILL.md").is_file()
 agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
