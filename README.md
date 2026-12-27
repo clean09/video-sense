@@ -80,7 +80,7 @@ Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschn
 
 ## A or B
 
-The `ab/` folder contains a small program that learns taste: two short clips play side by side and you pick the better one. Instructions (German) in [`ab/LIESMICH.md`](ab/LIESMICH.md). Decisions, clips and source videos are not part of the repository.
+The `ab/` folder contains a small program that learns taste: two short clips play side by side and you pick the better one. Instructions in [`ab/README.md`](ab/README.md) (English) and [`ab/LIESMICH.md`](ab/LIESMICH.md) (German). Decisions, clips and source videos are not part of the repository.
 
 ## Tests
 
