@@ -1,0 +1,79 @@
+"""Analyse every video in a folder, one after another.
+
+    python scripts/run.py batch <folder> [options]
+
+Options are passed on to erleben.py. Files that are not videos are skipped.
+--out/--ausgabe is refused: each video keeps its own output folder.
+"""
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm", ".wmv", ".flv", ".mpg", ".mpeg",
+                    ".ts", ".mts", ".m2ts", ".3gp", ".ogv", ".vob", ".asf", ".f4v", ".rm", ".rmvb"}
+
+
+def videos(folder):
+    """Video files in folder, sorted by name."""
+    return sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS),
+                  key=lambda p: p.name.lower())
+
+
+def output_folder(stdout):
+    """Output folder from erleben.py's BERICHT line, or None."""
+    for line in reversed(stdout.splitlines()):
+        if line.startswith("BERICHT: "):
+            return str(Path(line[len("BERICHT: "):].strip()).parent)
+    return None
+
+
+def error_reason(result):
+    """One line describing why erleben.py failed."""
+    for text in (result.stderr, result.stdout):
+        lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+        if lines:
+            return lines[-1]
+    return f"exit code {result.returncode}"
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if any(a in ("-h", "--help") for a in args):
+        print(__doc__)
+        return 0
+    if not args:
+        print(__doc__, file=sys.stderr)
+        return 1
+    folder = Path(args[0]).expanduser()
+    options = args[1:]
+    if any(a in ("--out", "--ausgabe") or a.startswith(("--out=", "--ausgabe=")) for a in options):
+        print("Fehler: --out/--ausgabe wird bei batch nicht unterstuetzt; jedes Video bekommt einen eigenen Ordner.",
+              file=sys.stderr)
+        return 1
+    if not folder.is_dir():
+        print(f"Fehler: Ordner nicht gefunden: {folder}", file=sys.stderr)
+        return 1
+    dateien = videos(folder)
+    if not dateien:
+        print(f"Fehler: Keine Videodateien in {folder} gefunden.", file=sys.stderr)
+        return 1
+    failed = 0
+    for i, video in enumerate(dateien, 1):
+        print(f"[{i}/{len(dateien)}] {video.name}", flush=True)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "erleben.py"), str(video), *options],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if result.returncode == 0:
+            ordner = output_folder(result.stdout)
+            print(f"OK   {video.name} -> {ordner or '?'}")
+        else:
+            failed += 1
+            print(f"FEHLER {video.name}: {error_reason(result)}")
+    print(f"{len(dateien) - failed} von {len(dateien)} Videos analysiert.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

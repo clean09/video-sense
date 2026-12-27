@@ -1,0 +1,100 @@
+"""batch command: runs erleben.py for each video in a folder, one after another."""
+import contextlib
+import io
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import batch  # noqa: E402
+import run as run_cli  # noqa: E402
+
+
+def fake_result(code, stdout="", stderr=""):
+    return subprocess.CompletedProcess([], code, stdout=stdout, stderr=stderr)
+
+
+class BatchTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.folder = self.root / "videos"
+        self.folder.mkdir()
+        for name in ("b.mp4", "a.MOV", "c.mkv"):
+            (self.folder / name).write_bytes(b"x")
+        (self.folder / "notes.txt").write_text("not a video", encoding="utf-8")
+        (self.folder / "sub").mkdir()
+        (self.folder / "sub" / "nested.mp4").write_bytes(b"x")
+
+    def run_batch(self, *args, results=None):
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            video = Path(cmd[2]).name
+            if results and video in results:
+                return results[video]
+            return fake_result(0, stdout=f"BERICHT: {self.root / 'out' / Path(video).stem / 'bericht.md'}\n")
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(batch.subprocess, "run", side_effect=fake_run), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = batch.main([str(self.folder), *args])
+        return code, out.getvalue(), err.getvalue(), calls
+
+    def test_runs_each_video_in_order_and_skips_non_videos(self):
+        code, out, err, calls = self.run_batch("--nur-anker")
+        self.assertEqual(code, 0)
+        self.assertEqual([Path(c[2]).name for c in calls], ["a.MOV", "b.mp4", "c.mkv"])
+        for call in calls:
+            self.assertEqual(call[-1], "--nur-anker")
+            self.assertEqual(Path(call[1]).name, "erleben.py")
+        for name in ("a.MOV", "b.mp4", "c.mkv"):
+            self.assertIn(name, out)
+        self.assertNotIn("notes.txt", out)
+        self.assertNotIn("nested.mp4", out)
+        self.assertIn("out", out)
+
+    def test_broken_video_does_not_stop_others_and_sets_exit_code(self):
+        results = {"b.mp4": fake_result(1, stderr="Fehler: Video konnte nicht gelesen werden\n")}
+        code, out, err, calls = self.run_batch(results=results)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("FEHLER b.mp4", out)
+        self.assertIn("Video konnte nicht gelesen werden", out)
+        self.assertIn("OK   a.MOV", out)
+        self.assertIn("OK   c.mkv", out)
+
+    def test_out_option_is_refused(self):
+        for option in (["--out", "x"], ["--ausgabe", "x"], ["--out=x"]):
+            with self.subTest(option=option):
+                code, out, err, calls = self.run_batch(*option)
+                self.assertEqual(code, 1)
+                self.assertEqual(calls, [])
+                self.assertIn("--out", err)
+
+    def test_missing_or_empty_folder_gives_clear_message(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(batch.main([str(empty)]), 1)
+            self.assertEqual(batch.main([str(self.root / "missing")]), 1)
+        self.assertIn("Keine Videodateien", err.getvalue())
+        self.assertIn("Ordner nicht gefunden", err.getvalue())
+
+    def test_run_py_resolves_batch(self):
+        script, rest = run_cli.resolve(["batch", "folder", "--nur-anker"])
+        self.assertEqual(script, ROOT / "scripts" / "batch.py")
+        self.assertEqual(rest, ["folder", "--nur-anker"])
+
+
+if __name__ == "__main__":
+    unittest.main()

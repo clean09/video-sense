@@ -2,6 +2,7 @@
 """Single entry point for video-sense on Windows, macOS and Linux.
 
     python scripts/run.py <video file or URL> [options]        analyse a video (erleben.py); --measure-only skips the video model
+    python scripts/run.py batch <folder> [options]             analyse every video in a folder, one after another
     python scripts/run.py hidden <video> <outdir> [options]    hidden shapes in noise (bewegungsbild.py)
     python scripts/run.py real <video> <outdir> <from> <to> [x,y,w,h] [--verlauf]   hidden shapes in a real clip (tests/auswerten_echt.py)
     python scripts/run.py test                                 self test (tests/test_anker.py)
@@ -32,8 +33,8 @@ def find_python():
     sys.exit("video-sense is not set up yet. Run once:  python %s" % (ROOT / "scripts" / "setup.py"))
 
 
-SUBCOMMANDS = {"hidden": "bewegungsbild.py", "real": "tests/auswerten_echt.py", "test": "tests/test_anker.py",
-               "clean": "aufraeumen.py"}
+SUBCOMMANDS = {"batch": "scripts/batch.py", "hidden": "bewegungsbild.py", "real": "tests/auswerten_echt.py",
+               "test": "tests/test_anker.py", "clean": "aufraeumen.py"}
 ALIASES = {"bewegung": "hidden", "echt": "real", "aufraeumen": "clean"}           # German names from before
 CLEAN_OPTIONS = {"--older-than": "--aelter-als", "--images-only": "--nur-bilder"}  # aufraeumen.py still takes German
 

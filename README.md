@@ -52,7 +52,7 @@ python scripts/setup.py          # Windows: py scripts\setup.py   (or scripts\se
 python scripts/run.py <video file or link> --nur-anker
 ```
 
-`setup.py` creates `.venv`, installs `requirements.txt` and checks for ffmpeg, yt-dlp and Ollama. `run.py` is the single command on every OS; extra modes: `run.py hidden ...` (hidden shapes), `run.py real ...`, `run.py test`, `run.py clean` (output folders). Set `VIDEO_SENSE_OUT` to change the output folder.
+`setup.py` creates `.venv`, installs `requirements.txt` and checks for ffmpeg, yt-dlp and Ollama. `run.py` is the single command on every OS; extra modes: `run.py batch <folder> [options]` (analyse every video in a folder, one after another), `run.py hidden ...` (hidden shapes), `run.py real ...`, `run.py test`, `run.py clean` (output folders). Set `VIDEO_SENSE_OUT` to change the output folder.
 
 ## What it measures
 
