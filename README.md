@@ -78,6 +78,8 @@ Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / 
 
 Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschnitt x,y,w,h] [--von s] [--bis s] [--verlauf]`
 
+**Web interface:** `.venv\Scripts\python ui/server.py [--port 8765] [--no-browser]` opens a local page at `http://127.0.0.1:8765`. Paste a TikTok, Instagram or YouTube link or drop a video file anywhere on the page, choose *Fast* (skips the hidden-shape search) or *Thorough*, and follow the progress; the timeline, the overview picture, the report and the frame strips appear when they are ready. *Copy for Claude* copies the path to `bericht.md`. Earlier runs are listed and can be deleted (through `aufraeumen.py`). Standard library only; the server listens on 127.0.0.1 only, uploads land in `<output>/_eingang/`.
+
 ## A or B
 
 The `ab/` folder contains a small program that learns taste: two short clips play side by side and you pick the better one. Instructions in [`ab/README.md`](ab/README.md) (English) and [`ab/LIESMICH.md`](ab/LIESMICH.md) (German). Decisions, clips and source videos are not part of the repository.
