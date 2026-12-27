@@ -97,7 +97,7 @@ The noise tests generate their own videos. Measured scores (overlap of the found
 
 ## Limitations
 
-- Developed and tested on Windows with Python 3.10+. macOS and Linux are expected to work but have had less testing.
+- Developed and tested on Windows with Python 3.9+. macOS and Linux are expected to work but have had less testing.
 - The helper model (without `--nur-anker`) and the A-or-B embeddings additionally need OpenVINO or PyTorch and download models.
 - The program cannot really listen: music is only known as tempo, loudness, sections and a rough category.
 - Music analysis limits: section boundaries are accurate to about one beat, so a cut counts as "on a boundary" within one beat plus 0.1 s (0.25 to 0.75 s), and chance is computed with the same window. Key and chords are rough estimates and unreliable on clips under 30 s, over speech or over percussion. Mood is estimated from sound alone. Only the first 5 minutes of the sound are analysed. Switch it off with `--ohne-musik` (`--no-music`).

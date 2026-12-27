@@ -14,7 +14,7 @@ Never made a pull request before? That's fine. Pick an issue labeled [`good firs
 
 ## Set up
 
-You need Python 3.10+ and `ffmpeg` on your PATH (`yt-dlp` only if you want to analyse links).
+You need Python 3.9+ and `ffmpeg` on your PATH (`yt-dlp` only if you want to analyse links).
 
 ```bash
 git clone https://github.com/<your-name>/video-sense.git   # your fork
