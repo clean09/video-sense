@@ -34,6 +34,8 @@ RASTER_PX = 4            # spacing of the point grid on the small frames
 MIN_PUNKTE = 12          # fewer textured points: nothing to fit
 MIN_INLIER = 0.5         # share of textured points that must follow one common motion
 MIN_ZELLEN = 6           # of 4x4 image cells that must hold inliers before a camera motion is believed
+# Why a camera section has no confidence value (0 = a transform was fitted)
+OHNE_FIT = {1: "no texture", 2: "solid background", 3: "not measured"}
 MAX_DAUER_S = 15 * 60    # laengere Videos: Abbruch vor dem Einlesen (Speicher); --erlaube-lang uebergeht das
 
 
@@ -255,6 +257,7 @@ def berechne_bewegung(klein, fps, szenen_fr):
     rot = np.zeros(nb)
     vertrauen = np.zeros(nb)
     sicher = np.ones(nb, dtype=bool)
+    ohne_fit = np.full(nb, 3)
     gueltig = np.zeros(nb, dtype=bool)
     szene_von_bin = np.zeros(nb, dtype=int)
     starts = [a for a, _ in szenen_fr]
@@ -296,7 +299,9 @@ def berechne_bewegung(klein, fps, szenen_fr):
         energie[k] = 1.0 - math.exp(-speed / 0.35)
         dx, dy, skala, winkel, anteil, zellen = schaetze_kamera(g(fi), g(fj), punkte, dis)
         # On an unchanged solid canvas only objects move, not the camera.
-        if anteil is not None and not ist_einfarbige_flaeche(g(fi).astype(np.int16), g(fj).astype(np.int16)):
+        flaeche = ist_einfarbige_flaeche(g(fi).astype(np.int16), g(fj).astype(np.int16))
+        ohne_fit[k] = 1 if anteil is None else (2 if flaeche else 0)
+        if not ohne_fit[k]:
             tx[k] = dx / lang / dt
             ty[k] = dy / lang / dt
             zoom[k] = (skala - 1.0) / dt
@@ -308,7 +313,7 @@ def berechne_bewegung(klein, fps, szenen_fr):
             sicher[k] = anteil >= MIN_INLIER and (zellen >= MIN_ZELLEN or not bewegt)
         gueltig[k] = True
     return {"energie": energie, "tx": tx, "ty": ty, "zoom": zoom, "rot": rot, "vertrauen": vertrauen,
-            "sicher": sicher, "gueltig": gueltig, "szene_von_bin": szene_von_bin, "nb": nb}
+            "sicher": sicher, "ohne_fit": ohne_fit, "gueltig": gueltig, "szene_von_bin": szene_von_bin, "nb": nb}
 
 
 def fuelle_ungueltige(bew):
@@ -321,7 +326,7 @@ def fuelle_ungueltige(bew):
         for dist in range(1, nb):
             for kk in (k - dist, k + dist):
                 if 0 <= kk < nb and bew["gueltig"][kk] and bew["szene_von_bin"][kk] == m:
-                    for key in ("energie", "tx", "ty", "zoom", "rot", "vertrauen", "sicher"):
+                    for key in ("energie", "tx", "ty", "zoom", "rot", "vertrauen", "sicher", "ohne_fit"):
                         bew[key][k] = bew[key][kk]
                     break
             else:
@@ -407,12 +412,17 @@ def kamera_abschnitte(bew, art, tsp, szenen_zeit):
         start = max(k / HZ, szenen_zeit[m][0])
         ende = min((j + 1) / HZ, szenen_zeit[m][1], dauer)
         if ende > start:
+            gefittet = bew["ohne_fit"][sl] == 0
             # schwenk_x/y, zoom_rate and drehung_grad_s describe the camera: right, down, in and clockwise
-            # are positive. vertrauen is the share of textured points that follow the fitted motion.
+            # are positive. vertrauen is the share of textured points that follow the fitted motion;
+            # it is null, with the reason in grund, where there was nothing to fit (that is not low confidence).
             abschn.append({"start": r(start), "ende": r(ende), "art": a,
                            "richtung": richtung_text(a, sx, sy, sz, sr), "staerke": r(min(1.0, st)),
-                           "vertrauen": r(bew["vertrauen"][sl].mean(), 2), "schwenk_x": r(-sx),
+                           "vertrauen": r(bew["vertrauen"][sl][gefittet].mean(), 2) if gefittet.any() else None,
+                           "schwenk_x": r(-sx),
                            "schwenk_y": r(-sy), "zoom_rate": r(sz), "drehung_grad_s": r(-math.degrees(sr), 1)})
+            if not gefittet.any():
+                abschn[-1]["grund"] = OHNE_FIT[int(np.bincount(bew["ohne_fit"][sl]).argmax())]
             if a == "uncertain":  # the fit is not trustworthy, so do not report its numbers
                 abschn[-1].update(schwenk_x=None, schwenk_y=None, zoom_rate=None, drehung_grad_s=None)
         k = j + 1

@@ -24,7 +24,7 @@ class GanzesSchnitteTest(unittest.TestCase):
                     "video": {"dauer": 8, "breite": 320, "hoehe": 240},
                     "szenen": [],
                     "schnitte": schnitte,
-                    "schnittrhythmus": {"anzahl": len(schnitte) + 1, "einschaetzung": "ruhig"},
+                    "schnittrhythmus": {"anzahl": len(schnitte), "szenen_anzahl": len(schnitte) + 1, "einschaetzung": "ruhig"},
                 }
                 (ordner / "anker.json").write_text(json.dumps(anker), encoding="utf-8")
                 pipe = Mock()

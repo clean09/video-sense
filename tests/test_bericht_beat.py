@@ -16,7 +16,7 @@ class BerichtSchnitteTest(unittest.TestCase):
                     "video": {"dauer": 8, "breite": 320, "hoehe": 240, "fps": 25},
                     "schnitte": schnitte,
                     "szenen": [],
-                    "schnittrhythmus": {"anzahl": len(schnitte) + 1, "einschaetzung": "ruhig"},
+                    "schnittrhythmus": {"anzahl": len(schnitte), "szenen_anzahl": len(schnitte) + 1, "einschaetzung": "ruhig"},
                 }
                 bericht = erleben.schreibe_bericht("test.mp4", Path(tmp), anker, None, None)
                 zeilen = bericht.read_text(encoding="utf-8").splitlines()

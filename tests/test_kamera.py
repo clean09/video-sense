@@ -81,6 +81,12 @@ def main():
         frames.append(f)
     art, bew, ab = messe(frames)
     pruefe("flat graphic: no camera motion", set(art) == {"stand"}, str(set(art)))
+    pruefe("flat graphic: confidence is null with a reason, not 0.0",
+           ab[0]["vertrauen"] is None and ab[0]["grund"] == "solid background", str(ab[0]))
+
+    art, bew, ab = messe([np.full((H, W, 3), 60, np.uint8)] * N)
+    pruefe("single colour: stand, confidence null, no texture",
+           set(art) == {"stand"} and ab[0]["vertrauen"] is None and ab[0]["grund"] == "no texture", str(ab[0]))
 
     hg = bild(t)
     patch = textur(11)[:28, :28]
