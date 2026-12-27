@@ -56,9 +56,9 @@ with tempfile.TemporaryDirectory() as t:
 
             # Only the first section has frames. The second starts past EOF.
             zeilen = erleben.verborgene_bewegung(video, ordner, anker)
-            assert "geprueft: 1 " in zeilen[0], zeilen
+            assert "checked 1 sections" in zeilen[0], zeilen
             zeilen = erleben.verborgene_bewegung(video, ordner, {"szenen": anker["szenen"][1:]})
-            assert "Keine Abschnitte" in zeilen[0], zeilen
+            assert "No sections checked" in zeilen[0], zeilen
 
     minuten_video = str(Path(t) / "minute.mp4")
     fps = 30000 / 1001

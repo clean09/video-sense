@@ -1,6 +1,6 @@
 # Hidden shapes in noise (bewegungsbild.py)
 
-Some videos show only noise, grain or a uniform pattern in every single frame, while a word or shape appears in the motion or flicker (points inside move differently from outside). The report runs a check automatically (section "Versteckte Formen"; skip with `--ohne-verborgen`).
+Some videos show only noise, grain or a uniform pattern in every single frame, while a word or shape appears in the motion or flicker (points inside move differently from outside). The report runs a check automatically (section "Versteckte Formen", hint at the top in "At a glance"; skip with `--ohne-verborgen`).
 
 ## Which image to open
 
@@ -8,7 +8,7 @@ In `bewegungsbilder/szene_XX/` (six longest scenes):
 1. `bewegungsbild.png`: mean motion direction per pixel as colour. Always look when the strip shows only noise. `bewegung_x.png` shows the same as grey values, often sharper.
 2. Nothing visible: `stetigkeit.png` (shape moves steadily, outside flickers new noise) and `zeitfenster.png` (six short windows side by side; for shapes that travel or change).
 3. Flicker instead of motion (pixels switch on and off, nothing travels): `wechselrate.png`, `wechseltakt.png`, `wechselzwei.png`.
-4. The report's verdict "versteckte Form wahrscheinlich" appears only if the map agrees in both halves of the video (reliability >= 0.9) and the area is not visible in a single frame. Then open `versteckt_karte.png` in the named folder. Otherwise it says "keine versteckte Form gefunden". The tool finds the noise area itself via graininess.
+4. The report's verdict "hidden shape likely" appears only if the map agrees in both halves of the video (reliability >= 0.9) and the area is not visible in a single frame. "possible hidden structure" marks a borderline case (reliable map, one single-frame check only just fails). Either way the first line of "At a glance" names the area and the seconds: open `versteckt_ausschnitt.png` there (left the map cut to the area and enlarged, right the same window of a normal frame) and read for yourself what it shows; the tool only says that and where something is. Otherwise the section says "No hidden shape found". The tool finds the noise area itself via graininess.
 
 ## Manual runs
 

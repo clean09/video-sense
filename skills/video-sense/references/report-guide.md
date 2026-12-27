@@ -4,6 +4,7 @@ Output folder: `<ROOT>/ausgabe/<name>/` (or `$VIDEO_SENSE_OUT`). Files: `bericht
 
 ## Sections of the report
 
+- "At a glance" (top, at most 8 lines, measured values only): a hidden-shape hint first if there is one, then duration, cuts and rhythm, tempo and cuts on the beat, music turning points, camera, speech, and "Where to look first": the three most striking moments with the image to open. Read this first, then go into the sections below.
 - Basics: duration, fps, number of scenes, average scene length, cut interval spread.
 - Rhythm: cut tempo and regularity; a motion curve summary.
 - Beat: BPM and the share of cuts that fall on the beat, with a chance comparison.
@@ -11,7 +12,7 @@ Output folder: `<ROOT>/ausgabe/<name>/` (or `$VIDEO_SENSE_OUT`). Files: `bericht
 - Speech: transcript, language.
 - Sound: measured values, text with times, "Gehoert".
 - Music (`Musikanalyse (hoerbild)` lines, only when the video has usable sound): sections, loudest section, key, mood, vocal share, then a table of cuts and motion per section and three statements against chance (cuts at section boundaries, motion vs loudness, motion peak vs loudest section). Then "Musikalische Wendepunkte einzeln": every section change, drop/entry and break with the nearest cut, plus the chance share (how often any random moment would have a cut that close). This works on short reels where the boundary statistics say "zu wenig Daten". A hit at a turning point is worth naming ("picture and music turn together at 0:09"), but only call it intentional when hits clearly exceed the chance share. Read the verdicts literally: "kein klarer Zusammenhang" means not above chance, "zu wenig Daten" means no statement possible. A bold "Musik unzuverlaessig" line means mostly speech or noise: do not describe the music then. The key is always uncertain on clips under 30 s. Off with `--ohne-musik`.
-- Hidden shapes: verdict per checked section.
+- Hidden shapes: verdict per checked section ("likely" or the cautious "possible"), with `versteckt_ausschnitt.png`, a close-up of the map next to a normal frame. Read the close-up yourself; the tool does not say what the shape is.
 - "Bilder zum Ansehen": paths of the image folders.
 
 ## Song (links)

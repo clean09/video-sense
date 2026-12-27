@@ -36,7 +36,7 @@ python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 
 ## 3. Look (in this order)
 
-1. `bericht.md`: length, cuts, rhythm, BPM, cuts on the beat, speech, scene table. Details on every section: `references/report-guide.md`.
+1. `bericht.md`: starts with "At a glance" (facts and where to look first; a hidden-shape hint comes first and must be followed). Then length, cuts, rhythm, BPM, cuts on the beat, speech, scene table. Details on every section: `references/report-guide.md`.
 2. `gesamtbild.png`: the whole video as one grid of frames at a fixed interval (red edge = first frame after a cut). Look at it first to get the overall arc before the details. `zeitscheibe.png` stacks the middle column of every frame side by side: hard vertical edges are cuts, slanted stripes are motion, the colour drift over the whole video is visible at once.
    Then `zeitachse.png`: the motion curve is the video's pulse. Where are bursts and pauses, at what spacing? For videos with few cuts this is the real rhythm.
 3. `streifen/szene_XX.jpg`: frame sequence with timestamps. Up to ~30 s of video look at all; beyond that the scenes at peaks and valleys of the curve plus start and end.
