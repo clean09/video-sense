@@ -65,6 +65,7 @@ def main():
     if r.returncode != 0:
         sys.exit("Import check failed. See the pip output above.")
     print("\nPython environment OK: %s" % py)
+    print('Optional, to read on-screen text: "%s" -m pip install -r "%s"' % (py, ROOT / "requirements-ocr.txt"))
 
     print("\nExternal tools:")
     problem = ffmpeg_problem()

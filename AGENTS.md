@@ -7,6 +7,7 @@ video-sense measures a video (cuts, camera, motion, beat, music sections, speech
 ```
 python scripts/run.py guide                                   # the full short instructions
 python scripts/setup.py                                       # once; needs ffmpeg, yt-dlp only for links
+.venv/bin/python -m pip install -r requirements-ocr.txt       # optional: on-screen text (Windows: .venv\Scripts\python)
 python scripts/run.py "<video file or link>" --measure-only
 ```
 

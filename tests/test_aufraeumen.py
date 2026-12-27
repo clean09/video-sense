@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as t:
 
     p = ordner(t, "bilder", ERZEUGT + eigene)
     loesche(p, nur_bilder=True)
-    assert rest(p) == sorted(eigene + ["anker.json", "bericht.md", "motion.json", "motion.md", "text.json", "text.md"]), rest(p)
+    assert rest(p) == sorted(eigene + ["anker.json", "bericht.md", "motion.json", "motion.md", "text.json", "text.md", "text_belege/a.jpg"]), rest(p)
 
     p = ordner(t, "fremd", ["notiz.txt"])
     loesche(p)
@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory() as t:
         assert rest(alt) == sorted(ERZEUGT), argumente
 
     aufruf("--aelter-als", "7.5", "--nur-bilder")
-    assert rest(alt) == ["anker.json", "bericht.md", "motion.json", "motion.md", "text.json", "text.md"]
+    assert rest(alt) == ["anker.json", "bericht.md", "motion.json", "motion.md", "text.json", "text.md", "text_belege/a.jpg"]
     neu = ordner(t, "neu", ERZEUGT)
     aufruf(str(alt), str(neu))
     assert not alt.exists() and not neu.exists()

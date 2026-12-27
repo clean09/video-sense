@@ -26,10 +26,10 @@ It creates `.venv`, installs `requirements.txt` (reading on-screen text addition
 python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 ```
 
-- 15 to 40 s for a short reel, no GPU. Prints `BERICHT: <folder>/bericht.md` and `UEBERSICHT: <folder>/zeitachse.png`.
+- About 45 to 60 s for a short reel on a full run without the video model, no GPU; a repeat run from the cache takes a few seconds. Prints `BERICHT: <folder>/bericht.md` and `UEBERSICHT: <folder>/zeitachse.png`.
 - Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--ohne-musik` / `--no-music` (skip music analysis), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`, `--fresh` / `--neu` (ignore the cache).
 - Asking again about a video already analysed is fast: the same video with the same options reuses the stored measurement (`cache: reused <folder>`). For links, platform subtitles appear under "Platform subtitles" next to Whisper's transcript.
-- `--measure-only` also works for `--nur-anker`. When using the video model, ask a question with `--question` / `--frage`.
+- `--measure-only` is the English name of `--nur-anker`. Without it the local video model watches too; you can then ask it a question with `--question` / `--frage`.
 - Links need `yt-dlp`. Without it the tool says so; ask the user for the file instead.
 - Videos longer than about 3 minutes: measure first, then ask which part matters.
 - The report is partly English ("For the AI reading this", "At a glance", "Motion timing", "On-screen text", "Platform subtitles") and partly still German (the "Gemessen" section, scene table, music lines, hidden shapes; labels like "Schnitte", "Gehoert"). Read it normally and write your answer in the user's language.

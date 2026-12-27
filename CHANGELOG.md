@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- "At a glance" on top of the report: the measured key facts, a hidden-shape hint and where to look first.
+- "For the AI reading this": what the report is and what the reading model has to do itself; `run.py guide` and `AGENTS.md` for agents.
+- A second run on the same video with the same options reuses the measurement (`cache.json`); `--fresh` measures again.
+- Platform subtitles of links, listed with times.
+- Motion timing (`motion.py`) in the normal run: cuts, motion peaks and stops against the beat, frame cadence.
+- Camera motion fitted with a transform model on optical flow, with rotation, shake and "uncertain".
+- On-screen text (`textbild.py`, optional `requirements-ocr.txt`): text over time with a guess of overlay or scene and proof pictures.
+- A picture and a plain-language page on how video-sense works (`docs/HOW-IT-WORKS.md`).
 - Music analysis with the Hoerbild core (sections, key, mood, vocal share) and a comparison of picture and sound against chance.
 - Comparison of each musical turning point with the nearest cut (#63).
 - Whole-video overview image (`gesamtbild.png`), time slice (`zeitscheibe.png`) and cleanup of output folders (#58).
