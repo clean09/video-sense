@@ -40,15 +40,12 @@ There are good tools for letting an agent watch a video, and for many jobs one o
 | [jordanrendric/claude-video-vision](https://github.com/jordanrendric/claude-video-vision) | 1.7k | MCP server: measures first with ffmpeg filters (cuts, silence, motion level, loudness), then fetches frames where needed; cloud or local audio backends | you want the agent to zoom in step by step |
 | [oxbshw/watch-skill](https://github.com/oxbshw/watch-skill) | 714 | Indexes a source once for follow-up questions, OCR, MCP, CLI and REST | you will ask many questions about the same recordings |
 | [guimatheus92/mcp-video-analyzer](https://github.com/guimatheus92/mcp-video-analyzer) | 159 | MCP and CLI, platform captions or Whisper, OCR, batch processing, caching | you process many videos or need on-screen text |
-| **video-sense** | | Motion curve, tempo and cuts on the beat, music sections and drops, cuts and picture-sound hits compared with chance, hidden shapes in noise, whole-video overview and time slice | you care how a video moves and sounds: edits, reels, motion design |
+| **video-sense** | | Motion curve, tempo and cuts on the beat, music sections and drops, cuts and picture-sound hits compared with chance, on-screen text with proof pictures, hidden shapes in noise, whole-video overview and time slice | you care how a video moves and sounds: edits, reels, motion design |
 
 Where video-sense is weaker today:
 
 - **Long videos:** it is built for short ones and stops above 15 minutes unless you pass `--allow-long`.
-- **No result cache:** every run measures again.
-- **No platform captions:** speech is transcribed locally with faster-whisper, even if the platform already has subtitles.
-- **No OCR:** text on screen is only read by the agent from the images.
-- **No MCP server**, and the report is still in German.
+- **No MCP server**, and parts of the report are still in German.
 
 ## Install as a skill
 
@@ -79,6 +76,8 @@ If you copy instead of link, keep the repository where it is and tell the agent 
 | GitHub Copilot ([docs](https://docs.github.com/en/copilot/concepts/customizations/agent-skills)) | `.github/skills/`, `.claude/skills/` or `.agents/skills/` | `~/.copilot/skills/` or `~/.agents/skills/` |
 | Cursor ([docs](https://cursor.com/docs/skills)) | `.agents/skills/` or `.cursor/skills/` | `~/.agents/skills/` or `~/.cursor/skills/` |
 
+**Agents without skill support:** `python scripts/run.py guide` prints the short instructions; [`AGENTS.md`](AGENTS.md) points to them.
+
 **Setup (once, any of the routes)**
 
 ```
@@ -103,6 +102,7 @@ python scripts/export.py <output folder> --format csv
 - **Hidden shapes** (`bewegungsbild.py`): text or images that exist only in the motion or flicker of noise and cannot be seen in any single frame. Maps for motion direction, steadiness and flicker; a verdict based on a split-half test (do both halves of the video show the same thing?) and a visibility check (is the area invisible in a single frame?).
 - **Motion timing** (`motion.py`, on by default): offset of every cut, motion peak and motion stop to the nearest beat, and frame cadence at full frame rate (held frames, animation on 2s/3s, flash frames, jumps in motion energy). The report shows the key lines, `motion.md` the full tables.
 - **Platform subtitles:** for links, subtitles the platform offers (English, German, original language) are fetched in the same `yt-dlp` call as the video and listed with times under "Platform subtitles", next to Whisper's transcript
+- **On-screen text** (`textbild.py`, needs the optional `requirements-ocr.txt`): titles, burned-in subtitles and typography with time, position, a guess whether it is an overlay or part of the scene, and a proof picture for each. Without RapidOCR the run prints a note and goes on.
 
 ## Usage
 
@@ -116,9 +116,9 @@ The output folder then contains `bericht.md` (report) and `zeitachse.png` (timel
 
 Use `--measure-only` (`--nur-anker`) to skip the video model, or `--question` (`--frage`) to ask it a question. Choose the output folder with `--out` (`--ausgabe`).
 
-Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--fresh` / `--neu` (measure again instead of reusing the cache).
+Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--fresh` / `--neu` (measure again instead of reusing the cache).
 
-A second run on the same video (same file content or same link) with the same measuring options reuses the measurement in the output folder (`cache.json`) and only writes the report again; it prints `cache: reused <folder>`. Changed code in a measuring module also measures again. A run in which a part failed (speech, music, listening model, motion timing, hidden-shape search) is not cached, so the next run tries it again.
+A second run on the same video (same file content or same link) with the same measuring options reuses the measurement in the output folder (`cache.json`) and only writes the report again; it prints `cache: reused <folder>`. Changed code in a measuring module also measures again. A run in which a part failed (speech, music, listening model, motion timing, on-screen text, hidden-shape search) is not cached, so the next run tries it again.
 
 Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschnitt x,y,w,h] [--von s] [--bis s] [--verlauf]`
 

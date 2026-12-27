@@ -1,6 +1,6 @@
 ---
 name: video-sense
-description: Understand a video as a whole (flow, motion, pacing, cut rhythm, beat, sound, mood) instead of frame by frame. A local tool measures the facts (cuts, motion curve, BPM, cuts on the beat, loudness, transcript with word times, hidden shapes in noise) and writes a report plus images (timeline, frame strips, cut transitions); you then look at the images and write the experience. Use when the user shares a video file or link (TikTok, Instagram Reel, YouTube, mp4) and asks "look at this video/reel/edit", "what happens in it", "how does it feel", "what makes it good", wants motion-design or edit inspiration, or suspects text/shapes hidden in noise or flicker. Also for analysing pacing, cut rhythm and music sync of a video.
+description: Understand a video as a whole (flow, motion, pacing, cut rhythm, beat, sound, mood) instead of frame by frame. A local tool measures the facts (cuts, camera, motion curve, BPM, cuts on the beat, music sections, loudness, transcript with word times, on-screen text, hidden shapes in noise) and writes a report plus images (timeline, frame strips, cut transitions); you then look at the images and write the experience. Use when the user shares a video file or link (TikTok, Instagram Reel, YouTube, mp4) and asks "look at this video/reel/edit", "what happens in it", "how does it feel", "what makes it good", wants motion-design or edit inspiration, or suspects text/shapes hidden in noise or flicker. Also for analysing pacing, cut rhythm and music sync of a video.
 license: MIT
 compatibility: Needs Python 3.9+, ffmpeg and ffprobe on PATH. yt-dlp only for video links. Ollama (model lfm3-omni) optional. Works on Windows, macOS, Linux; no GPU needed for --nur-anker.
 ---
@@ -18,7 +18,7 @@ Run `python <ROOT>/scripts/run.py --help`. If it says "not set up yet", run the 
 - Windows: `powershell -File <ROOT>\scripts\setup.ps1`
 - macOS / Linux: `sh <ROOT>/scripts/setup.sh`
 
-It creates `.venv`, installs `requirements.txt` and prints hints for missing `ffmpeg` (required), `yt-dlp` (only for links) and Ollama (optional). Relay missing required tools to the user; do not install system software without asking. The first run downloads a speech model (~460 MB); `--ohne-sprache` skips it.
+It creates `.venv`, installs `requirements.txt` (reading on-screen text additionally needs `requirements-ocr.txt`, see `references/optional-extras.md`) and prints hints for missing `ffmpeg` (required), `yt-dlp` (only for links) and Ollama (optional). Relay missing required tools to the user; do not install system software without asking. The first run downloads a speech model (~460 MB); `--ohne-sprache` skips it.
 
 ## 2. Measure
 
@@ -27,26 +27,36 @@ python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 ```
 
 - 15 to 40 s for a short reel, no GPU. Prints `BERICHT: <folder>/bericht.md` and `UEBERSICHT: <folder>/zeitachse.png`.
-- Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--ohne-musik` / `--no-music` (skip music analysis), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`, `--fresh` / `--neu` (ignore the cache).
+- Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--ohne-musik` / `--no-music` (skip music analysis), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`, `--fresh` / `--neu` (ignore the cache).
 - Asking again about a video already analysed is fast: the same video with the same options reuses the stored measurement (`cache: reused <folder>`). For links, platform subtitles appear under "Platform subtitles" next to Whisper's transcript.
 - `--measure-only` also works for `--nur-anker`. When using the video model, ask a question with `--question` / `--frage`.
 - Links need `yt-dlp`. Without it the tool says so; ask the user for the file instead.
 - Videos longer than about 3 minutes: measure first, then ask which part matters.
-- Output language of the report is German (labels like "Schnitte", "Gehoert"); read it normally. Write your answer in the user's language.
+- The report is partly English ("For the AI reading this", "At a glance", "Motion timing", "On-screen text", "Platform subtitles") and partly still German (the "Gemessen" section, scene table, music lines, hidden shapes; labels like "Schnitte", "Gehoert"). Read it normally and write your answer in the user's language.
 
 ## 3. Look (in this order)
 
-1. `bericht.md`: starts with "At a glance" (facts and where to look first; a hidden-shape hint comes first and must be followed). Then length, cuts, rhythm, BPM, cuts on the beat, speech, scene table. Details on every section: `references/report-guide.md`.
+1. `bericht.md`: starts with "For the AI reading this" and "At a glance" (facts and where to look first; a hidden-shape hint comes first and must be followed). Then length, cuts, rhythm, BPM, cuts on the beat, speech, scene table, motion timing and on-screen text. Details on every section: `references/report-guide.md`.
 2. `gesamtbild.png`: the whole video as one grid of frames at a fixed interval (red edge = first frame after a cut). Look at it first to get the overall arc before the details. `zeitscheibe.png` stacks the middle column of every frame side by side: hard vertical edges are cuts, slanted stripes are motion, the colour drift over the whole video is visible at once.
    Then `zeitachse.png`: the motion curve is the video's pulse. Where are bursts and pauses, at what spacing? For videos with few cuts this is the real rhythm.
 3. `streifen/szene_XX.jpg`: frame sequence with timestamps. Up to ~30 s of video look at all; beyond that the scenes at peaks and valleys of the curve plus start and end.
 4. For edits: `uebergaenge/schnitt_XX.jpg` (frames right around a cut; the idea of a transition lives there).
 5. `bewegungsbilder/...`: **always look when the frame strips show only noise, grain or a uniform pattern.** Then a shape or text may exist only in the motion. See `references/hidden-shapes.md`.
-6. `spuren/` only for scenes under ~3 s.
+6. `text_uebersicht.jpg` (contact sheet of the on-screen text) and, for any line that matters, its proof image in `text_belege/`; `text.md` lists every line.
+7. `spuren/` only for scenes under ~3 s.
 
 Reading motion from stills: blur means speed and its direction is the direction of motion; sharp after blurred means something arrives and locks in; compare position and size of the same element across frames; combine with the camera column (zoom, pan) and the curve. Say so when something cannot be read safely.
 
-## 4. Write
+## 4. What only you can do
+
+The tool measures; it does not know who or what is in the video. Recognise it yourself from the frames, the on-screen text, the transcript, and the title and description:
+
+- people, characters, shows, films, games, places,
+- songs (from the platform's song line, lyrics in the transcript or a caption), memes and formats, brands and products.
+
+Name a real person only with evidence (a caption, a mention, the description) and say what the evidence is; a face alone is not evidence, so describe instead. Say clearly what you recognised or looked up, apart from what was measured. If you are not sure, say so.
+
+## 5. Write
 
 Only after looking.
 
@@ -66,10 +76,12 @@ Rules:
 - **Sound claims by reliability** (details in `references/report-guide.md`): transcript with times and the measured sound values are reliable; "image and sound" sync share is only a rough indicator (chance alone gives 60-70 % in dense music); the "Gehoert" line is rough, quotes may be invented unless the timed transcript confirms them.
 - **End with 2-3 statements to confirm** instead of open questions, e.g. "The moment at 0:07 would grab me most because ... Does that fit?"
 
-## 5. Limits
+## 6. Limits
 
 - No moving picture: motion is reconstructed from frame sequences and numbers. Scenes under 0.3 s may slip through; look at `uebergaenge/`.
 - Listening is measured, not heard: beat, loudness, words, sections, drops and breaks, key (unsure under 30 s), mood estimate. Timbre and instruments in detail: unknown.
+- On-screen text is read by OCR: decorative, thin, moving or very small type can be misread or missed, and the layer (overlay or scene) is a guess. The pictures are authoritative.
+- Videos over 15 minutes stop unless `--allow-long` is passed (memory); music is analysed for the first 5 minutes only.
 - Hidden shapes (numbers measured on generated test videos): solid shapes 0.88-0.99 overlap (IoU); text reliable from ~60 px letter height, 0.66-0.81 at 30 px; lines thinner than 10 px ~0.6; flicker in alternating phase is lost if the recording has fewer frames per second than the flicker; no false alarms on 37 ordinary short videos, but heavy compression (crf 32+) and weak flicker count as "not hidden" although something is there.
 - Developed and tested on Windows; macOS/Linux paths are written to work but have had less testing.
 

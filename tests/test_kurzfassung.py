@@ -73,7 +73,11 @@ class KurzfassungTest(unittest.TestCase):
     def test_section_comes_first_and_holds_the_measured_facts(self):
         text = self.bericht(anker_mit_musik(), bilder=["streifen/szene_02.jpg", "streifen/szene_03.jpg",
                                                        "uebergaenge/schnitt_02.jpg"])
+        self.assertLess(text.index("## For the AI reading this"), text.index("## At a glance"))
         self.assertLess(text.index("## At a glance"), text.index("## Gemessen"))
+        ki = [x for x in text.split("## For the AI reading this")[1].split("## ")[0].splitlines() if x]
+        self.assertLessEqual(len(ki), 7)
+        self.assertIn("\nYour part: ", text)
         z = glance(text)
         self.assertLessEqual(len(z), 8)
         alles = "\n".join(z)
@@ -200,7 +204,7 @@ class SynthetischerClipTest(unittest.TestCase):
                                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             text = (ordner / "bericht.md").read_text(encoding="utf-8")
-            self.assertTrue(text.splitlines()[2] == "## At a glance", text[:300])
+            self.assertTrue(text.splitlines()[2] == "## For the AI reading this", text[:300])
             z = glance(text)
             self.assertLessEqual(len(z), 8)
             self.assertTrue(z[0].startswith("- Duration 0:04.0"), z)
