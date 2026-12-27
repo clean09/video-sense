@@ -85,8 +85,11 @@ def hole_video(quelle, ausgabe_basis, ausgabe_fest=False):
                          "(pip install yt-dlp, oder https://github.com/yt-dlp/yt-dlp) oder eine Videodatei angeben.")
             print("Lade Video ...")
             try:
-                subprocess.run(["yt-dlp", "-q", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
-                                "--merge-output-format", "mp4", "-o", str(ordner / "quelle.%(ext)s"), quelle],
+                # One call fetches the video, its metadata (read by hole_angaben) and any
+                # platform subtitles; -i turns a failed subtitle into a warning only.
+                subprocess.run(["yt-dlp", "-q", "-i", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+                                "--merge-output-format", "mp4", "--write-info-json", *UNTERTITEL_OPTIONEN,
+                                "-o", str(ordner / "quelle.%(ext)s"), quelle],
                                check=True, capture_output=True, text=True,
                                encoding="utf-8", errors="replace")
             except subprocess.CalledProcessError as e:
@@ -100,7 +103,8 @@ def hole_video(quelle, ausgabe_basis, ausgabe_fest=False):
                 _leeren_ordner_entfernen(ordner)
                 sys.exit(f"Download fehlgeschlagen (download failed): {quelle} ({e})")
             if not ziel.exists():
-                andere = [p for p in ordner.glob("quelle.*") if p.suffix != ".txt"]
+                andere = [p for p in ordner.glob("quelle.*")
+                          if p.suffix.lower() not in (".txt", ".json", ".vtt", ".srt")]
                 if not andere:
                     _leeren_ordner_entfernen(ordner)
                     sys.exit("Download fehlgeschlagen (download failed): keine Videodatei erhalten.")
@@ -116,6 +120,111 @@ def hole_video(quelle, ausgabe_basis, ausgabe_fest=False):
 
 ANGABEN = {}
 
+# Platform subtitles fetched with the download: English, German and the original
+# language of automatic captions (YouTube calls it "<lang>-orig").
+UNTERTITEL_OPTIONEN = ["--write-subs", "--write-auto-subs", "--sub-langs", "en.*,de.*,.*-orig",
+                       "--sub-format", "vtt"]
+
+
+def untertitel_art(info):
+    """{language: "uploaded" | "automatic"} for the subtitles yt-dlp chose, from its metadata."""
+    gewaehlt = info.get("requested_subtitles") or {}
+    eigene = info.get("subtitles") or {}
+    art = {}
+    for sprache, sub in gewaehlt.items():
+        name = str((sub or {}).get("name") or "")
+        automatisch = sprache not in eigene or "(ASR)" in name or "auto" in name.lower()
+        art[sprache] = "automatic" if automatisch else "uploaded"
+    return art
+
+
+_VTT_ZEIT = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})")
+
+
+def _sekunden(text):
+    m = _VTT_ZEIT.fullmatch(text.strip())
+    if not m:
+        raise ValueError(text)
+    h, mi, s, ms = m.groups()
+    return int(h or 0) * 3600 + int(mi) * 60 + int(s) + int(ms.ljust(3, "0")) / 1000
+
+
+def lies_untertitel(text):
+    """Turn WebVTT (or SRT) text into [{"start", "ende", "text"}], times in seconds.
+
+    Drops styling tags and inline word timings, and the lines that rolling automatic
+    captions repeat from the cue before, so every spoken line appears once.
+    """
+    import html
+    liste, letzte = [], None
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")):
+        zeilen = [z for z in block.split("\n") if z.strip()]
+        k = next((i for i, z in enumerate(zeilen) if "-->" in z), None)
+        if k is None:
+            continue                      # header, NOTE, STYLE, REGION
+        von, _, bis = zeilen[k].partition("-->")
+        try:
+            start, ende = _sekunden(von), _sekunden(bis.split()[0] if bis.split() else "")
+        except ValueError:
+            continue
+        for z in zeilen[k + 1:]:
+            z = " ".join(html.unescape(re.sub(r"<[^>]*>", "", z)).split())
+            if not z or z == letzte:
+                continue
+            liste.append({"start": round(start, 3), "ende": round(ende, 3), "text": z})
+            letzte = z
+    return liste
+
+
+def untertitel_dateien(ordner):
+    """[(language, path)] of the subtitle files next to a downloaded video."""
+    dateien = []
+    for p in sorted(Path(ordner).glob("quelle.*.*")):
+        if p.suffix.lower() in (".vtt", ".srt"):
+            dateien.append((p.name[len("quelle."):-len(p.suffix)], p))
+    return dateien
+
+
+def untertitel_zeilen(ordner, ton, zeilen_max=120):
+    """Section 'Platform subtitles': the subtitles the platform supplied, with times."""
+    dateien = untertitel_dateien(ordner)
+    if not dateien:
+        return []
+    art = ANGABEN.get("untertitel") or {}
+
+    def rang(eintrag):
+        sprache = eintrag[0]
+        return (art.get(sprache) != "uploaded", not sprache.endswith("-orig"), sprache)
+
+    gewaehlt = None
+    for sprache, pfad in sorted(dateien, key=rang):
+        try:
+            liste = lies_untertitel(pfad.read_text(encoding="utf-8", errors="replace"))
+        except OSError as e:
+            print(f"Note: subtitles {pfad.name} not readable: {e}", file=sys.stderr)
+            continue
+        if liste:
+            gewaehlt = sprache, pfad, liste
+            break
+    if not gewaehlt:
+        return []
+    sprache, pfad, liste = gewaehlt
+    quelle = {"uploaded": "uploaded by the creator", "automatic": "generated automatically by the platform"}
+    whisper = bool((ton or {}).get("woerter"))
+    z = ["", "## Platform subtitles", "",
+         f"Language `{sprache}`, {quelle.get(art.get(sprache), 'source not stated')}, file `{pfad}`. "
+         + ("Whisper's transcript with word times is above. Where the words differ, uploaded subtitles are "
+            "usually right about the words and Whisper about the timing." if whisper else
+            "No Whisper transcript in this run, so these lines are the only text of what is said."), ""]
+    for e in liste[:zeilen_max]:
+        z.append(f"- {zeit(e['start'])}  {e['text']}  ({e['start']:.2f}-{e['ende']:.2f} s)")
+    if len(liste) > zeilen_max:
+        z.append(f"- ... {len(liste) - zeilen_max} more lines in `{pfad.name}`")
+    andere = [s for s, _ in dateien if s != sprache]
+    if andere:
+        z.append(f"- Also available: {', '.join(andere)} (files `quelle.<language>.vtt` in the same folder)")
+    return z
+
 
 def hole_angaben(quelle, ordner):
     """Liest, was die Plattform zum Video mitliefert (Song, Kuenstler, Ersteller, Beschreibung).
@@ -127,11 +236,16 @@ def hole_angaben(quelle, ordner):
         if datei.exists():
             ANGABEN.update(json.loads(datei.read_text(encoding="utf-8")))
             return
-        if shutil.which("yt-dlp") is None:
-            return
-        aus = subprocess.run(["yt-dlp", "-q", "--no-playlist", "--skip-download", "-J", quelle],
-                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-        d = json.loads(aus.stdout)
+        info = ordner / "quelle.info.json"
+        if info.is_file():
+            # Written by the download in hole_video, so no second yt-dlp call is needed.
+            d = json.loads(info.read_text(encoding="utf-8"))
+        else:
+            if shutil.which("yt-dlp") is None:
+                return
+            aus = subprocess.run(["yt-dlp", "-q", "--no-playlist", "--skip-download", "-J", quelle],
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            d = json.loads(aus.stdout)
         kuenstler = d.get("artist") or ", ".join(d.get("artists") or []) or None
         angaben = {
             "url": d.get("webpage_url") or quelle,
@@ -142,8 +256,13 @@ def hole_angaben(quelle, ordner):
             "kuenstler": kuenstler,
             "album": d.get("album"),
         }
+        art = untertitel_art(d)
+        if art:
+            angaben["untertitel"] = art
         datei.write_text(json.dumps(angaben, ensure_ascii=False, indent=2), encoding="utf-8")
         ANGABEN.update(angaben)
+        # The full metadata is large and may hold personal data; quelle.json keeps what is used.
+        info.unlink(missing_ok=True)
     except Exception as e:
         print(f"Hinweis: Angaben zum Video (Song, Ersteller) nicht lesbar: {e}", file=sys.stderr)
 
@@ -408,6 +527,67 @@ VERBORGEN_TREFFER = []
 VERBORGEN = []
 
 
+CACHE_DATEI = "cache.json"
+CACHE_SCHEMA = 1
+
+
+def inhalt_kennung(quelle, video):
+    """What the result cache recognises a video by: the URL, or the SHA-256 of the file."""
+    if re.match(r"^https?://", quelle):
+        return quelle
+    summe = hashlib.sha256()
+    with open(video, "rb") as datei:
+        for block in iter(lambda: datei.read(1 << 20), b""):
+            summe.update(block)
+    return "sha256:" + summe.hexdigest()
+
+
+def code_version():
+    """SHA-256 over the code that measures: every module next to erleben.py, scripts/ and
+    hoerbild/, plus the hidden-shape search in this file. A report-only change in
+    erleben.py keeps the cache; any change to a measurement starts afresh."""
+    import inspect
+    summe = hashlib.sha256()
+    dateien = [f for f in PROJEKT.glob("*.py") if f.name != "erleben.py"]
+    dateien += list((PROJEKT / "scripts").glob("*.py")) + list((PROJEKT / "hoerbild").rglob("*.py"))
+    for f in sorted(dateien):
+        summe.update(f.relative_to(PROJEKT).as_posix().encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
+    for funktion in (rauschbereich, pruef_abschnitte, verborgene_bewegung):
+        summe.update(inspect.getsource(funktion).encode("utf-8"))
+    return summe.hexdigest()[:16]
+
+
+def cache_optionen(a):
+    """The switches that change what is measured (not the question or the video model)."""
+    return {"speech": not a.ohne_sprache, "listening": not a.ohne_klang, "music": not a.ohne_musik,
+            "motion": not a.ohne_motion, "hidden": not a.ohne_verborgen}
+
+
+def lies_cache(ordner, kennung, optionen, version):
+    """The stored fingerprint if the folder holds a complete result for exactly this
+    video, these options and this code, else None."""
+    try:
+        c = json.loads((Path(ordner) / CACHE_DATEI).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(c, dict) or (c.get("schema"), c.get("video"), c.get("options"), c.get("code")) != \
+            (CACHE_SCHEMA, kennung, optionen, version):
+        return None
+    noetig = ["anker.json", "zeitachse.png"] + (["motion.json"] if optionen["motion"] else [])
+    if not all((Path(ordner) / f).is_file() for f in noetig):
+        return None
+    return c
+
+
+def schreibe_cache(ordner, kennung, optionen, version):
+    daten = {"schema": CACHE_SCHEMA, "video": kennung, "options": optionen, "code": version,
+             "hidden": list(VERBORGEN), "hidden_hits": list(VERBORGEN_TREFFER)}
+    try:
+        (Path(ordner) / CACHE_DATEI).write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError as e:
+        print(f"Note: result cache not saved: {e}", file=sys.stderr)
+
+
 def _zeitliste(zeiten, max_zahl=5):
     """'1.20 s, 3.45 s (+2 more)' for a list of times in seconds."""
     teile = [f"{t:.2f} s" for t in zeiten[:max_zahl]]
@@ -488,6 +668,7 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None):
     else:
         z.append("- Ton: keiner")
     z += text_mit_zeiten(ton)
+    z += untertitel_zeilen(ordner, ton)
     z += ["", "Szenen:", "", "| Szene | Zeit | Bewegung | Verlauf | Kamera | Farben |", "|---|---|---|---|---|---|"]
     for s, ps in zip(anker["szenen"], anker.get("pro_szene", [])):
         kam = ps.get("kamera")
@@ -567,7 +748,51 @@ def parse_args(argv=None):
     p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
                    help="analyse videos longer than 15 minutes anyway (needs a lot of memory)")
     p.add_argument("--song", help='supply "Title - Artist" when the platform omits the song')
+    p.add_argument("--neu", "--fresh", dest="fresh", action="store_true",
+                   help="measure again even if the output folder already holds a result for this video")
     return p.parse_args(argv)
+
+
+def _gesamtbild(video, ordner, anker):
+    try:
+        from gesamtbild import gesamtbild
+        gesamtbild(str(video), str(ordner), anker.get("schnitte", []), dauer=anker["video"]["dauer"])
+    except Exception as e:
+        print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
+
+
+def _messen(a, video, ordner, t0):
+    """Measure everything; returns (anker, motion, complete)."""
+    from anker import analysiere, VideoZuLang
+    print("Messe Schnitte, Bewegung, Farbe und Ton ...")
+    try:
+        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,
+                           musik=not a.ohne_musik, erlaube_lang=a.erlaube_lang)
+    except VideoZuLang as e:
+        sys.exit(str(e))
+    except RuntimeError:
+        sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
+    if anker is None:
+        anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
+    print(f"Anker fertig nach {time.time() - t0:.0f} s")
+    _gesamtbild(video, ordner, anker)
+    motion, vollstaendig = None, True
+    if not a.ohne_motion:
+        t1 = time.time()
+        try:
+            from motion import analyse
+            motion = analyse(str(video), str(ordner))
+            print(f"Motion timing: {time.time() - t1:.0f} s")
+        except Exception as e:
+            print(f"Note: motion timing failed: {e}", file=sys.stderr)
+            vollstaendig = False
+    if not a.ohne_verborgen:
+        t1 = time.time()
+        verborgene_bewegung(video, ordner, anker)
+        print(f"Suche nach versteckten Formen: {time.time() - t1:.0f} s")
+    else:
+        VERBORGEN.clear()
+    return anker, motion, vollstaendig
 
 
 def main():
@@ -593,38 +818,22 @@ def main():
     eigener_ordner = not a.ausgabe and (bool(re.match(r"^https?://", a.quelle)) or (ordner / "anker.json").exists())
     angaben_uebernehmen(ordner, video_kennung(a.quelle, video), song, eigener_ordner)
 
-    from anker import analysiere, VideoZuLang
-    print("Messe Schnitte, Bewegung, Farbe und Ton ...")
-    try:
-        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,
-                           musik=not a.ohne_musik, erlaube_lang=a.erlaube_lang)
-    except VideoZuLang as e:
-        sys.exit(str(e))
-    except RuntimeError:
-        sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
-    if anker is None:
+    kennung, optionen, version = inhalt_kennung(a.quelle, video), cache_optionen(a), code_version()
+    cache = None if a.fresh else lies_cache(ordner, kennung, optionen, version)
+    if cache:
+        print(f"cache: reused {ordner}")
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
-    print(f"Anker fertig nach {time.time() - t0:.0f} s")
-    try:
-        from gesamtbild import gesamtbild
-        gesamtbild(str(video), str(ordner), anker.get("schnitte", []), dauer=anker["video"]["dauer"])
-    except Exception as e:
-        print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
-    motion = None
-    if not a.ohne_motion:
-        t1 = time.time()
-        try:
-            from motion import analyse
-            motion = analyse(str(video), str(ordner))
-            print(f"Motion timing: {time.time() - t1:.0f} s")
-        except Exception as e:
-            print(f"Note: motion timing failed: {e}", file=sys.stderr)
-    if not a.ohne_verborgen:
-        t1 = time.time()
-        verborgene_bewegung(video, ordner, anker)
-        print(f"Suche nach versteckten Formen: {time.time() - t1:.0f} s")
+        motion = json.loads((ordner / "motion.json").read_text(encoding="utf-8")) if optionen["motion"] else None
+        VERBORGEN[:] = cache.get("hidden") or []
+        VERBORGEN_TREFFER[:] = cache.get("hidden_hits") or []
+        if not (ordner / "gesamtbild.png").is_file():
+            _gesamtbild(video, ordner, anker)
     else:
-        VERBORGEN.clear()
+        # A run that stops half way must not leave a fingerprint for files it overwrote.
+        (ordner / CACHE_DATEI).unlink(missing_ok=True)
+        anker, motion, vollstaendig = _messen(a, video, ordner, t0)
+        if vollstaendig:
+            schreibe_cache(ordner, kennung, optionen, version)
 
     strom = None
     if not a.nur_anker:
