@@ -164,7 +164,7 @@ video-sense has no server, no account and no telemetry. Videos are measured on y
 
 - **Runs:** its own Python scripts, `ffmpeg`/`ffprobe`, and `yt-dlp` for links. No hooks, nothing in the background.
 - **Installs:** `setup.py` creates a virtual environment and installs `requirements.txt` from PyPI, once, when you or your agent start it.
-- **Downloads:** the speech model (about 460 MB, from Hugging Face, on the first run with speech). If you give a link, `yt-dlp` fetches that video, its description and its subtitles from the platform. Only analyse videos you are allowed to download.
+- **Downloads:** the speech model (about 460 MB, from Hugging Face, on the first run with speech), and the models of the optional extras if you switch those on. If you give a link, `yt-dlp` fetches that video, its description and its subtitles from the platform. Only analyse videos you are allowed to download.
 - **Sends:** nothing, with one optional exception: if Ollama is running with the listening model, up to 60 seconds of the sound go to `http://localhost:11434`, which is your own computer unless you set `OLLAMA_URL` to another one. `--no-listening` switches this off.
 - **Stores:** reports, pictures and downloaded videos in the output folder until you delete them (`run.py clean`).
 - **Your AI agent** reads the report and the pictures. What happens to them there is covered by the privacy policy of that agent, not by video-sense.
