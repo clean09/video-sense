@@ -148,8 +148,9 @@ def sound_events(anker):
     analysed = music.get("dauer_s")
     if analysed:
         if key:
-            events.append(event(0, "MUSIK", "key %s, about %s bpm (first %.0f s)" % (
-                key, round(music.get("tempo_bpm") or 0), analysed)))
+            span = "first %.0f s" % analysed if analysed < anker["video"]["dauer"] - 1 else "whole track"
+            events.append(event(0, "MUSIK", "key %s, about %s bpm (%s)" % (
+                key, round(music.get("tempo_bpm") or 0), span)))
         if analysed < anker["video"]["dauer"] - 1:
             events.append(event(analysed, "MUSIK", "music analysis ends here: no MUSIK lines after %.0f s" % analysed))
     return events
@@ -269,11 +270,23 @@ def minute_events(anker):
     return events
 
 
+def class_events(anker):
+    """Sound classes (geraeusche.py), one line per stretch with the same classes."""
+    stretches = []                                                  # [start, end, classes]
+    for w in anker.get("geraeusche") or []:
+        names = "+".join(sorted(n for n, _ in w["klassen"]))
+        if stretches and stretches[-1][2] == names and w["start"] - stretches[-1][1] < 0.01:
+            stretches[-1][1] = w["ende"]
+        else:
+            stretches.append([w["start"], w["ende"], names])
+    return [event(a, "GERAEUSCH", "%s until %.1f" % (names, b)) for a, b, names in stretches if names]
+
+
 def events_of(anker, motion=None, text=None, shapes=(), folder=None, chapters=None):
     chapters = kapitel.finde(anker) if chapters is None else chapters
     events = (chapter_events(anker, chapters) + minute_events(anker) + cut_events(anker, folder) + speech_events(anker)
               + sound_events(anker) + picture_events(anker, motion) + text_events(text)
-              + shape_events(shapes, folder))
+              + shape_events(shapes, folder) + class_events(anker))
     return sorted(events, key=lambda e: (e[0], e[1] != "KAPITEL", e[1], e[2]))
 
 
@@ -324,9 +337,12 @@ def table(events, note=NOTE):
                                    for t, kind, value, picture in events)
 
 
-def write(folder):
-    """Writes timeline.tsv and timeline_kurz.tsv; returns (all events, events of the outline, chapters)."""
+def write(folder, **measured):
+    """Writes timeline.tsv and timeline_kurz.tsv; returns (all events, events of the outline, chapters).
+    measured: motion=, text=, shapes= of this run, used instead of what lies in the folder."""
     anker, motion, text, shapes = load(folder)
+    motion, text = measured.get("motion", motion), measured.get("text", text)
+    shapes = measured.get("shapes", shapes)
     chapters = kapitel.finde(anker)
     events = events_of(anker, motion, text, shapes, folder, chapters)
     short = outline(anker, events, chapters)

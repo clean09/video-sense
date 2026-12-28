@@ -90,7 +90,7 @@ def _schreibe(bild, text, x, y, farbe, breite):
     cv2.putText(bild, text, (x + 4, y), cv2.FONT_HERSHEY_SIMPLEX, groesse, farbe, 1, cv2.LINE_AA)
 
 
-def sammelbild(video, ordner, dauer, punkte=(), texte=(), szenen=(), verborgen=None, kopf=""):
+def sammelbild(video, ordner, dauer, punkte=(), texte=(), szenen=(), verborgen=None, kopf="", anzahl=None):
     """Write <ordner>/sammelbild.jpg and return its path, or None if no frame can be read.
     verborgen: (close-up image path, caption) of a hidden shape."""
     cap, fps, _ = oeffne_video(video, bis=dauer)
@@ -98,7 +98,7 @@ def sammelbild(video, ordner, dauer, punkte=(), texte=(), szenen=(), verborgen=N
     cap.release()
     if dauer <= 0 or breite0 <= 0 or hoehe0 <= 0:
         return None
-    anzahl = KACHELN_HOCH if hoehe0 > breite0 else KACHELN_QUER
+    anzahl = anzahl or (KACHELN_HOCH if hoehe0 > breite0 else KACHELN_QUER)
     auswahl = waehle_zeiten(dauer, list(punkte), list(texte), list(szenen), anzahl)
     bilder = _lies_bilder(video, [t for t, _ in auswahl], fps)
     if not bilder:

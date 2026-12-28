@@ -37,6 +37,10 @@ BEHALTEN |= {"timeline.tsv", "timeline_kurz.tsv"}
 EIGENE_DATEIEN |= {"timeline.tsv", "timeline_kurz.tsv"}
 
 
+# erleben.py: which stages of an unfinished run are done
+EIGENE_DATEIEN |= {"stand.json"}
+
+
 def groesse(p):
     return sum(f.stat().st_size for f in Path(p).rglob("*") if f.is_file())
 

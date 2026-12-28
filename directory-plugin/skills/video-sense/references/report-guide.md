@@ -6,6 +6,10 @@ The report is partly English, partly still German. Output folder: `<ROOT>/ausgab
 
 Head first (top to the end of "At a glance"), then `sammelbild.jpg`. The sections below are for looking things up: search the report for the one you need instead of reading it all. Long tables (scenes, transcript, platform subtitles) are at the end.
 
+## Long videos (10 minutes and more)
+
+`bericht.md` has another form: "At a glance", a table of chapters (start, minutes, cuts per minute, motion, share of speech, and of music, singing and silence from the sound classes, bpm and key of the 5 minute window that overlaps most; `-` = not measured or unreliable), "Not or only partly measured", grep examples, then per chapter two or three speech lines. Chapters come from changes of picture and sound, not from the story. `sammelbild.jpg` has one picture per chapter (tags `CH1`, `CH2`, ...). `timeline.tsv` has every event (kinds KAPITEL, MINUTE, SCHNITT, SPRACHE, GESANG, GERAEUSCH, MUSIK, LEISE, TAKT, KAMERA, BEWEGUNG, STILL, BLITZ, TEXT, FORM). The sections below describe the report of shorter videos.
+
 ## Sections of the report
 
 - "For the AI reading this" (very top): what the report is and what is your part. The tool only measures; recognising people, shows, songs, memes and brands is your job, people only with evidence.

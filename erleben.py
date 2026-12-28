@@ -661,7 +661,8 @@ def code_version():
     erleben.py keeps the cache; any change to a measurement starts afresh."""
     import inspect
     summe = hashlib.sha256()
-    dateien = [f for f in PROJEKT.glob("*.py") if f.name not in ("erleben.py", "sammelbild.py", "kapitel.py", "zeitliste.py")]
+    dateien = [f for f in PROJEKT.glob("*.py") if f.name not in ("erleben.py", "sammelbild.py", "kapitel.py", "zeitliste.py",
+                                                              "bericht_lang.py")]
     dateien += list((PROJEKT / "scripts").glob("*.py")) + list((PROJEKT / "hoerbild").rglob("*.py"))
     for f in sorted(dateien):
         summe.update(f.relative_to(PROJEKT).as_posix().encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
@@ -690,6 +691,10 @@ def lies_cache(ordner, kennung, optionen, version):
         from klang import hoer_modell_da
         if hoer_modell_da():
             return None
+    if c.get("sounds_missing"):
+        from tonanalyse import klassen_modell_da
+        if klassen_modell_da():
+            return None
     if c.get("text_missing"):
         import textbild
         if textbild.load_engine() is not None:
@@ -702,14 +707,42 @@ def lies_cache(ordner, kennung, optionen, version):
     return c
 
 
-def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False, ohne_texterkennung=False):
+def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False, ohne_texterkennung=False,
+                   ohne_klassen=False):
     daten = {"schema": CACHE_SCHEMA, "video": kennung, "options": optionen, "code": version,
-             "listening_missing": ohne_hoermodell, "text_missing": ohne_texterkennung,
+             "listening_missing": ohne_hoermodell, "text_missing": ohne_texterkennung, "sounds_missing": ohne_klassen,
              "hidden": list(VERBORGEN), "hidden_hits": list(VERBORGEN_TREFFER), "hidden_info": list(VERBORGEN_INFO)}
     try:
         (Path(ordner) / CACHE_DATEI).write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError as e:
         print(f"Note: result cache not saved: {e}", file=sys.stderr)
+
+
+STAND_DATEI = "stand.json"
+MODELL_MAX_S = 900          # the video model needs a clip every few seconds: not for longer videos
+
+
+def lies_stand(ordner, stempel):
+    """Stages an interrupted run with the same video, options and code had finished."""
+    try:
+        stand = json.loads((Path(ordner) / STAND_DATEI).read_text(encoding="utf-8"))
+        return list(stand["done"]) if stand["for"] == stempel else []
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def merke_stand(ordner, stempel, fertig):
+    try:
+        (Path(ordner) / STAND_DATEI).write_text(json.dumps({"for": stempel, "done": fertig}), encoding="utf-8")
+    except OSError as e:
+        print(f"Note: progress not saved: {e}", file=sys.stderr)
+
+
+def _gespeichert(ordner, name):
+    try:
+        return json.loads((Path(ordner) / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def _zeitliste(zeiten, max_zahl=5):
@@ -1197,6 +1230,38 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
     return ordner / "bericht.md"
 
 
+def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehlt):
+    """Timeline and the report of a long video (bericht_lang.py)."""
+    import bericht_lang
+    import kapitel
+    import zeitliste
+    counts = None
+    try:
+        events, short, chapters = zeitliste.write(ordner, motion=motion, text=text, shapes=list(VERBORGEN_INFO))
+        counts = (len(events) + 2, len(short) + 2)
+    except Exception as e:
+        print(f"Note: timeline failed: {e}", file=sys.stderr)
+        chapters = kapitel.finde(anker)
+    verborgen = None
+    if not a.ohne_verborgen:
+        abschnitte = pruef_abschnitte(anker)
+        verborgen = {"sections": len(abschnitte), "seconds": sum(bis - von for _, von, bis in abschnitte),
+                     "found": len(VERBORGEN_INFO), "failed": any("failed" in z for z in VERBORGEN)}
+    wichtig = []
+    if text and text["events"]:
+        wichtig = _wichtige_texte(text, TEXT_ZEILEN)
+    state = {"hidden": verborgen, "shapes": list(VERBORGEN_INFO),
+             "text": "off" if a.ohne_text else "failed" if text_fehlt == "failed" else
+                     "missing" if text_fehlt else "read",
+             "model": "off" if modell == "ran" and not strom else modell, "strom": strom,
+             "motion": bool(motion), "question": a.frage, "important_texts": wichtig,
+             "details": [(name, ANGABEN[k]) for k, name in
+                         (("ersteller", "creator"), ("song", "song"), ("kuenstler", "artist"),
+                          ("beschreibung", "description")) if ANGABEN.get(k)],
+             "subtitles": [s for s, _ in untertitel_dateien(ordner)]}
+    return bericht_lang.schreibe(video, ordner, anker, motion, text, chapters, counts, state)
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("quelle", metavar="VIDEO", help="video file or URL")
@@ -1254,18 +1319,40 @@ def _sammelbild(video, ordner, anker, motion, text):
                          f"{h['from_s']:.1f}-{h['to_s']:.1f} s: motion map | normal frame")
         kopf = (f"{Path(video).name}  {zeit(v['dauer'])}  {len(anker.get('schnitte') or [])} cuts  |  "
                 "time order, left to right  |  yellow = look closely")
-        sammelbild(str(video), ordner, v["dauer"], punkte, texte, szenen, verborgen, kopf)
+        import kapitel
+        kapitelliste, anzahl = kapitel.finde(anker), None
+        if kapitelliste:
+            # One picture per chapter: the longest shot in it, a second into it.
+            je = []
+            for k in kapitelliste:
+                innen = [s for s in szenen if k["start"] <= s[1] < k["ende"]]
+                _, start, laenge = max(innen, key=lambda s: s[2]) if innen else (0, k["start"], 2.0)
+                je.append((start + min(1.0, laenge / 2), f"CH{k['nr']}"))
+            punkte = je + punkte
+            anzahl = min(36, max(16, len(je) + 8))
+            texte, szenen = texte[:4], []
+        sammelbild(str(video), ordner, v["dauer"], punkte, texte, szenen, verborgen, kopf, anzahl)
     except Exception as e:
         print(f"Note: overview picture failed: {e}", file=sys.stderr)
 
 
-def _messen(a, video, ordner, t0):
+def _messen(a, video, ordner, t0, stempel=None):
     """Measure everything; returns (anker, motion, on-screen text, failed parts, listening model missing,
     text recognition missing)."""
     from anker import analysiere, VideoZuLang, AUSFAELLE
+    import kapitel
+    fertig = [] if stempel is None or a.fresh else lies_stand(ordner, stempel)
+    anker = _gespeichert(ordner, "anker.json") if "anker" in fertig else None
+    wieder = anker is not None
+    if wieder:
+        print("resume: picture and sound of the interrupted run reused")
+        AUSFAELLE.clear()
+    else:
+        (ordner / STAND_DATEI).unlink(missing_ok=True)
+        fertig = []
     fortschritt("Messe Schnitte, Bewegung, Farbe und Ton ...")
     try:
-        anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,
+        anker = anker if wieder else analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,
                            musik=not a.ohne_musik, erlaube_lang=a.erlaube_lang)
     except VideoZuLang as e:
         sys.exit(str(e))
@@ -1274,6 +1361,15 @@ def _messen(a, video, ordner, t0):
     if anker is None:
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
     fortschritt(f"Anker fertig nach {time.time() - t0:.0f} s")
+
+    def stufe_fertig(name):
+        # Only long runs are worth resuming, and only stages without a failed part.
+        if stempel is not None and anker["video"]["dauer"] >= kapitel.MIN_VIDEO_S:
+            fertig.append(name)
+            merke_stand(ordner, stempel, fertig)
+
+    if not wieder and not AUSFAELLE and not (anker.get("ton") or {}).get("sprache_fehler"):
+        stufe_fertig("anker")
     _gesamtbild(video, ordner, anker)
     motion, ausfaelle, ohne_hoermodell = None, list(AUSFAELLE), False
     ton = anker.get("ton") or {}
@@ -1286,17 +1382,22 @@ def _messen(a, video, ordner, t0):
             ausfaelle.append("listening model")
         else:
             ohne_hoermodell = True      # not set up: keep the result until the model can be reached
-    if not a.ohne_motion:
+    if "motion" in fertig:
+        motion = _gespeichert(ordner, "motion.json")
+    if not a.ohne_motion and motion is None:
         t1 = time.time()
         try:
             from motion import analyse
             motion = analyse(str(video), str(ordner))
             fortschritt(f"Motion timing: {time.time() - t1:.0f} s")
+            stufe_fertig("motion")
         except Exception as e:
             print(f"Note: motion timing failed: {e}", file=sys.stderr)
             ausfaelle.append("motion timing")
     text, ohne_texterkennung = None, False
-    if not a.ohne_text:
+    if "text" in fertig:
+        text = _gespeichert(ordner, "text.json")
+    if not a.ohne_text and text is None:
         t1 = time.time()
         try:
             import textbild
@@ -1306,6 +1407,7 @@ def _messen(a, video, ordner, t0):
                 print("Note: on-screen text not read, it needs RapidOCR (optional): " + textbild.INSTALL)
             else:
                 fortschritt(f"On-screen text: {time.time() - t1:.0f} s")
+                stufe_fertig("text")
         except Exception as e:
             print(f"Note: reading on-screen text failed: {e}", file=sys.stderr)
             ausfaelle.append("on-screen text")
@@ -1324,6 +1426,7 @@ def _messen(a, video, ordner, t0):
 
 
 def main():
+    import kapitel
     a = parse_args()
     AUSFUEHRLICH[0] = a.verbose
     problem = ffmpeg_problem()
@@ -1365,25 +1468,39 @@ def main():
     else:
         # A run that stops half way must not leave a fingerprint for files it overwrote.
         (ordner / CACHE_DATEI).unlink(missing_ok=True)
-        anker, motion, text, ausfaelle, ohne_hoermodell, ohne_texterkennung = _messen(a, video, ordner, t0)
+        anker, motion, text, ausfaelle, ohne_hoermodell, ohne_texterkennung = _messen(
+            a, video, ordner, t0, [kennung, optionen, version])
         _sammelbild(video, ordner, anker, motion, text)
         if ausfaelle:
             print(f"Note: result not cached, the next run measures again. Failed: {', '.join(ausfaelle)}")
         else:
-            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell, ohne_texterkennung)
+            from tonanalyse import musik_modul
+            ohne_klassen = bool(not a.ohne_klang and anker.get("ton") and "geraeusche" not in anker
+                                and anker["video"]["dauer"] > musik_modul.FENSTER_MAX_S)
+            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell, ohne_texterkennung, ohne_klassen)
+        (ordner / STAND_DATEI).unlink(missing_ok=True)
 
+    lang = anker["video"]["dauer"] >= kapitel.MIN_VIDEO_S
+    modell = "off" if a.nur_anker else "long" if anker["video"]["dauer"] > MODELL_MAX_S else "ran"
     strom = None
-    if not a.nur_anker:
+    if modell == "long":
+        print(f"Note: video model not run, it is off for videos over {MODELL_MAX_S // 60} min")
+    elif modell == "ran":
         from strom import erlebe
         fortschritt("Videomodell schaut das Video ...")
         strom = erlebe(str(video), str(ordner), frage=a.frage)
 
-    bericht = schreibe_bericht(video, ordner, anker, strom, a.frage, motion, text, ohne_texterkennung)
+    if lang:
+        bericht = _langbericht(a, video, ordner, anker, strom, modell, motion, text, ohne_texterkennung)
+    else:
+        bericht = schreibe_bericht(video, ordner, anker, strom, a.frage, motion, text, ohne_texterkennung)
     fortschritt(f"Fertig nach {time.time() - t0:.0f} s")
     fortschritt(f"UEBERSICHT: {ordner / 'zeitachse.png'}")
     print(f"Duration {zeit(anker['video']['dauer'])}, {len(anker.get('schnitte') or [])} cuts")
     print(f"BERICHT: {bericht}")
     print('Read bericht.md from the top: "At a glance" names the images; the rest is reference, search it.')
+    if lang and (ordner / "timeline.tsv").is_file():
+        print(f"TIMELINE: {ordner / 'timeline.tsv'} (search it)")
     try:
         from aufraeumen import groesse, loesche, mb
         print(f"AUSGABE: {mb(groesse(ordner))} in that folder. Delete only if the user agrees: "
