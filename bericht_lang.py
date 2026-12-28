@@ -5,6 +5,8 @@ erleben.py calls schreibe(); nothing here measures.
 """
 from pathlib import Path
 
+import zeitliste
+
 HEAD_MAX_CHARS = 6000       # about 1500 tokens: the part before "## Chapter by chapter"
 QUOTE_CHARS = 100
 
@@ -34,16 +36,24 @@ def class_share(windows, name, a, b):
     return min(1.0, hit / max(b - a, 1e-6))
 
 
-def chapter_row(anker, c):
-    """The figures of one chapter; None where not measured."""
+def pieces(anker):
+    """The speech as (start, end, text, sung), split at pauses: a segment of the model can span minutes
+    without a word, which would count as speech."""
+    ton = anker.get("ton") or {}
+    words = ton.get("woerter") or []
+    return [(a, b, text, bool(s.get("gesungen"))) for s in ton.get("sprache") or []
+            for a, b, text in zeitliste._speech_parts(s, words)]
+
+
+def chapter_row(anker, c, said):
+    """The figures of one chapter; None where not measured. said: pieces(anker)."""
     a, b = c["start"], c["ende"]
     ton = anker.get("ton") or {}
     move = anker.get("bewegung") or {}
     energy = (move.get("energie") or [])[int(a * (move.get("hz") or 10)):int(b * (move.get("hz") or 10))]
     speech = None
     if ton.get("sprache_aktiv", bool(ton.get("sprache"))) and not ton.get("sprache_fehler"):
-        speech = min(1.0, sum(_overlap(a, b, s["start"], s["ende"]) for s in ton.get("sprache") or []
-                              if not s.get("gesungen")) / max(b - a, 1e-6))
+        speech = min(1.0, sum(_overlap(a, b, x, y) for x, y, _, sung in said if not sung) / max(b - a, 1e-6))
     part = max(ton.get("abschnitte") or [], key=lambda p: _overlap(a, b, p["start"], p["ende"]), default={})
     reliable = bool(part.get("musik_zuverlaessig"))
     windows = anker.get("geraeusche")
@@ -61,14 +71,14 @@ def _key(name):
     return name.replace(" minor", "m").replace(" major", "") if name else "-"
 
 
-def table(anker, chapters):
+def table(anker, chapters, said):
     sounds = anker.get("geraeusche") is not None
     head = ["ch", "start", "min", "cuts/min", "motion", "speech%"] + (["music%", "sing%", "silent%"] if sounds else []) + [
         "bpm", "key"]
     rows = ["|" + "|".join(head) + "|", "|" + "-|" * len(head)]
     pct = lambda v: "-" if v is None else "%.0f" % (100 * v)
     for c in chapters:
-        r = chapter_row(anker, c)
+        r = chapter_row(anker, c, said)
         cells = [str(c["nr"]), clock(c["start"]), "%.0f" % ((c["ende"] - c["start"]) / 60), "%.0f" % r["cuts"],
                  "-" if r["motion"] is None else "%.2f" % r["motion"], pct(r["speech"])]
         if sounds:
@@ -78,16 +88,15 @@ def table(anker, chapters):
     return rows
 
 
-def quotes(anker, a, b, count):
+def quotes(said, a, b, count):
     """Up to `count` speech lines of a..b: the longest of each equal part, so they span the chapter."""
-    said = [s for s in (anker.get("ton") or {}).get("sprache") or [] if a <= s["start"] < b]
     out = []
     for k in range(count):
         x, y = a + k * (b - a) / count, a + (k + 1) * (b - a) / count
-        inside = [s for s in said if x <= s["start"] < y]
+        inside = [s for s in said if x <= s[0] < y]
         if inside:
-            s = max(inside, key=lambda s: min(len(s["text"].strip()), QUOTE_CHARS))
-            out.append("- %s %s%s" % (clock(s["start"]), quoted(s["text"]), " (sung)" if s.get("gesungen") else ""))
+            start, _, text, sung = max(inside, key=lambda s: min(len(s[2]), QUOTE_CHARS))
+            out.append("- %s %s%s" % (clock(start), quoted(text), " (sung)" if sung else ""))
     return out
 
 
@@ -102,7 +111,7 @@ def languages(anker):
     return ", ".join(main[:4]) or (ton.get("sprache_sprache") or "?"), total
 
 
-def speech_line(anker):
+def speech_line(anker, said):
     ton = anker.get("ton")
     if not ton:
         return "- Sound: none, so no speech and no music"
@@ -113,12 +122,11 @@ def speech_line(anker):
     spoken, total = languages(anker)
     if not total:
         return "- Speech: none detected"
-    said = [s for s in ton.get("sprache") or []]
-    share = sum(s["ende"] - s["start"] for s in said if not s.get("gesungen")) / max(1.0, anker["video"]["dauer"])
-    sung = any(s.get("gesungen") for s in said)
+    share = sum(b - a for a, b, _, sung in said if not sung) / max(1.0, anker["video"]["dauer"])
+    sung = any(s[3] for s in said)
     return "- Speech%s: %s; %d words, %.0f %% of the time; first: %s at %s" % (
         " (sung lyrics, uncertain)" if sung else "", spoken, total, 100 * min(1.0, share),
-        quoted(said[0]["text"], 70), clock(said[0]["start"]))
+        quoted(said[0][2], 70) if said else "-", clock(said[0][0] if said else 0))
 
 
 def music_line(anker):
@@ -205,7 +213,8 @@ def build(video, ordner, anker, motion, text, chapters, counts, state):
         line += "; %.0f %% on the beat (chance %.0f %%)" % (100 * on["on_quarter_share"],
                                                            100 * on["chance_quarter_share"])
     head.append(line)
-    head.append(speech_line(anker))
+    said = pieces(anker)
+    head.append(speech_line(anker, said))
     if music_line(anker):
         head.append(music_line(anker))
     camera = {}
@@ -221,7 +230,7 @@ def build(video, ordner, anker, motion, text, chapters, counts, state):
         head.append("- From the platform (not measured): " + ", ".join(
             "%s %s" % (n, quoted(x, 150)) for n, x in state["details"]))
     head += ["", "## Chapters", "", "Found from changes of picture and sound, not from the story; bpm and key are "
-             "of the 5 min window that overlaps most.", "", *table(anker, chapters), "",
+             "of the 5 min window that overlaps most.", "", *table(anker, chapters, said), "",
              "## Not or only partly measured", "", *not_measured(anker, state), "",
              "## Search, never read whole", ""]
     if counts:
@@ -235,11 +244,11 @@ def build(video, ordner, anker, motion, text, chapters, counts, state):
         head += ["", "**Question of the user:** %s" % state["question"]]
 
     rest = ["", "## Chapter by chapter", ""]
-    per_chapter = 3 if len(chapters) <= 20 else 2
+    per_chapter = 4 if len(chapters) <= 24 else 3
     for c in chapters:
         rest.append("### %d  %s-%s" % (c["nr"], clock(c["start"]), clock(c["ende"])))
-        said = quotes(anker, c["start"], c["ende"], per_chapter)
-        rest += said or ["- no speech written down here"]
+        lines = quotes(said, c["start"], c["ende"], per_chapter)
+        rest += lines or ["- no speech written down here"]
     strom = state.get("strom")
     if strom:
         rest += ["", "## The whole (video model, can be wrong)", ""]

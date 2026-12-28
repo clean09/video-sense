@@ -6,7 +6,7 @@ Reads anker.json and, where they exist, motion.json, text.json and cache.json (h
 left out. Writes into the same folder:
 
 - timeline.tsv        every event, one line each: time, seconds, kind, value, picture. Made to be searched.
-- timeline_kurz.tsv   the outline, at most 300 lines: chapters, hidden shapes, the first speech of each
+- timeline_kurz.tsv   the outline, at most 300 lines: chapters, hidden shapes, some speech of each
                       chapter, long silences, the loudest moment of each chapter, music and tempo changes.
 """
 import json
@@ -303,6 +303,9 @@ def _says_something(value):
     return len(said.split()) >= 2 or len(NO_SPACES.findall(said)) >= 4
 
 
+SPEECH_PER_PART, MUSIC_LINES = 4, 80      # in the outline
+
+
 def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
     """The events of timeline_kurz.tsv, at most `limit`: whole kinds in this order, the last one that no
     longer fits is thinned out evenly."""
@@ -314,9 +317,11 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
     for a, b in spans:
         inside = [e for e in events if a <= e[0] < b]
         spoken = [e for e in inside if e[1] in ("SPRACHE", "GESANG")]
-        first = next((e for e in spoken if _says_something(e[2])), spoken[0] if spoken else None)
-        if first:
-            speech_starts.append(first)
+        worth = [e for e in spoken if _says_something(e[2])]
+        if worth:       # the first one, then some spread over the rest of the part
+            speech_starts += [worth[0]] + _spread(worth[1:], SPEECH_PER_PART - 1)
+        elif spoken:
+            speech_starts.append(spoken[0])
         hz = loud.get("hz") or 10
         part = (loud.get("wert") or [])[int(a * hz):int(b * hz)]
         if part:
@@ -326,7 +331,8 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
                      for a, b in silences(anker, LONG_SILENCE_S)]
     chosen = []
     for group in ([e for e in events if e[1] == "KAPITEL"], [e for e in events if e[1] == "FORM"],
-                  speech_starts, long_silences, loudest, [e for e in events if e[1] == "MUSIK"],
+                  speech_starts, long_silences, loudest,
+                  _spread([e for e in events if e[1] == "MUSIK"], MUSIC_LINES),
                   [e for e in events if e[1] == "TAKT"]):     # tempo changes last: there can be hundreds
         chosen += _spread(group, limit - len(chosen))
     return sorted(chosen, key=lambda e: (e[0], e[1] != "KAPITEL", e[1], e[2]))

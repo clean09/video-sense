@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 import numpy as np
 
@@ -255,6 +256,24 @@ def klassen_modell_da():
     return os.path.isdir(os.path.join(klang.HF_CACHE, "models--" + klang.MODELL.replace("/", "--")))
 
 
+class _Nebenher:
+    """Runs a function that never raises in a second thread; ergebnis() waits for it. The sound classes and
+    the speech model both release the interpreter, so they can work at the same time."""
+
+    def __init__(self, funktion, *args):
+        self.wert = None
+
+        def lauf():
+            self.wert = funktion(*args)
+
+        self.faden = threading.Thread(target=lauf)
+        self.faden.start()
+
+    def ergebnis(self):
+        self.faden.join()
+        return self.wert
+
+
 def geraeusch_fenster(wav):
     """geraeusche.fenster() over the whole track, or None if the model is missing or fails. The model is
     released afterwards: speech and music need the memory."""
@@ -342,7 +361,7 @@ def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, beweg
 
         if mehrsprachig is None:
             mehrsprachig = len(teile) > 1
-        klassen = geraeusch_fenster(wav) if geraeusche and len(teile) > 1 else None
+        nebenher = _Nebenher(geraeusch_fenster, wav) if geraeusche and len(teile) > 1 else None
 
         liste, woerter, fehler, audio = [], [], None, None
         if sprache:
@@ -353,6 +372,8 @@ def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, beweg
             except Exception as e:
                 print("Warnung: Spracherkennung nicht moeglich: %s" % e, file=sys.stderr)
                 fehler = " ".join(str(e).split())[:160] or type(e).__name__
+
+        klassen = nebenher.ergebnis() if nebenher else None     # before music, which needs the memory
 
         musik_feld, musik_hinweis = None, "aus (--ohne-musik)"
         if musik:

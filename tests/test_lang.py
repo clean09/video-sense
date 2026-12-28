@@ -70,9 +70,17 @@ class Report(unittest.TestCase):
             self.assertLessEqual(len(text + "\n".join(rest)), 24000, duration)
 
     def test_chapter_figures(self):
-        row = bericht_lang.chapter_row(data(1800), {"start": 0.0, "ende": 120.0})
+        d = data(1800)
+        row = bericht_lang.chapter_row(d, {"start": 0.0, "ende": 120.0}, bericht_lang.pieces(d))
         self.assertEqual((round(row["music"], 2), round(row["speech"], 2), row["key"]), (0.5, 0.47, "A minor"))
         self.assertAlmostEqual(row["cuts"], 19.5)
+
+    def test_a_segment_over_a_long_pause_is_not_all_speech(self):
+        d = data(1800)
+        d["ton"]["sprache"] = [{"start": 10.0, "ende": 110.0, "text": "one two"}]
+        d["ton"]["woerter"] = [{"start": 10.0, "ende": 11.0, "wort": "one"}, {"start": 109.0, "ende": 110.0, "wort": "two"}]
+        row = bericht_lang.chapter_row(d, {"start": 0.0, "ende": 100.0}, bericht_lang.pieces(d))
+        self.assertAlmostEqual(row["speech"], 0.01)
 
     def test_unmeasured_is_a_dash(self):
         d = data(1800)
