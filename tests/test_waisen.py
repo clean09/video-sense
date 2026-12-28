@@ -20,7 +20,8 @@ import stuecke  # noqa: E402
 
 
 def work(path):
-    with open(path, "a", encoding="utf-8") as f:
+    # One file per worker: on Windows two processes appending to one file at once can lose a line.
+    with open("%s.w%d" % (path, os.getpid()), "w", encoding="utf-8") as f:
         f.write("%d\n" % os.getpid())
     time.sleep(60)
 
@@ -63,7 +64,7 @@ class Orphans(unittest.TestCase):
                 path = os.path.join(t, "pids")
 
                 def pids():
-                    return [int(x) for x in Path(path).read_text().split()] if os.path.exists(path) else []
+                    return [int(f.name.rsplit(".w", 1)[1]) for f in Path(t).glob("pids.w*")]
 
                 proc = subprocess.Popen([sys.executable, __file__, "parent", path, kind])
                 workers = []
