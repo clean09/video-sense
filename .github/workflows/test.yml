@@ -59,6 +59,7 @@ jobs:
           python tests/test_erleben_helfer.py
           python tests/test_kurzfassung.py
           python tests/test_sparsam.py
+          python tests/test_sammelbild_szenen.py
           python tests/test_bericht_motion.py
           python tests/test_output_names.py
           python tests/test_untertitel.py

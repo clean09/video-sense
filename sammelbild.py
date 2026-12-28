@@ -27,29 +27,31 @@ GELB, WEISS, GRUND = (60, 220, 250), (235, 235, 235), (24, 24, 24)
 def waehle_zeiten(dauer, punkte, texte, szenen, anzahl):
     """[(seconds, tags)] in time order: `punkte` [(t, tag)] first, then `texte` [t] (tag "text"), then the scene
     starts [(nr, start, duration)] spread over the video, then evenly spaced frames. Moments closer than the gap
-    are one frame."""
+    are one frame, but a frame is only labelled with a scene that it lies in."""
     gewaehlt = []                          # [seconds, [tags]]
     abstand = max(0.4, min(1.0, dauer / (2 * anzahl)))
 
-    def nimm(t, tag, mindest=abstand):
+    def nimm(t, tag, von=0.0, bis=math.inf):     # von..bis: a frame may only take this tag within these
         t = min(max(0.0, float(t)), max(0.0, dauer - 0.05))
-        nah = next((g for g in gewaehlt if abs(g[0] - t) < mindest), None)
+        nah = next((g for g in gewaehlt if abs(g[0] - t) < abstand and von <= g[0] < bis), None)
         if nah is None:
             if len(gewaehlt) < anzahl:
                 gewaehlt.append([t, [tag] if tag else []])
-        elif tag and tag not in nah[1] and abs(nah[0] - t) < abstand:
+        elif tag and tag not in nah[1]:
             nah[1].append(tag)
 
     for t, tag in punkte:
         nimm(t, tag)
     for t in texte[:anzahl // 3]:
         nimm(t, "text")
-    anfaenge = [(start + min(0.4, laenge / 2), f"scene {nr}") for nr, start, laenge in szenen]
+    # 0.02 s before the next cut the frame that gets drawn can already belong to the next scene
+    anfaenge = [(start + min(0.4, laenge / 2), f"scene {nr}", start, start + laenge - 0.02)
+                for nr, start, laenge in szenen]
     frei = anzahl - len(gewaehlt)
     if len(anfaenge) > frei > 1:           # spread evenly, first and last included
         anfaenge = [anfaenge[round(i * (len(anfaenge) - 1) / (frei - 1))] for i in range(frei)]
-    for t, tag in anfaenge:
-        nimm(t, tag)
+    for anfang in anfaenge:
+        nimm(*anfang)
     n = min(anzahl, max(2, int(dauer / abstand)))
     for i in range(n):
         nimm((i + 0.5) * dauer / n, None)
