@@ -1,0 +1,217 @@
+# Hand-made labels for geraeusche.py, one 10 s window per line: film, start in seconds, classes.
+# s=speech g=singing m=music q=silence x=gunshot/explosion c=scream v=vehicle d=dog h=hammering w=wind
+# ?... = unsure, left out when that class is scored.
+# Films: Sintel and Tears of Steel (Blender Foundation, CC BY), Night of the Living Dead (public domain),
+# lang30 = a local 30 min reel of short clips (not part of the repository).
+# Made from subtitles, a whisper transcript, spectrogram, level and frames - nobody listened to the sound.
+# Labelled before the model was run on the window.
+sintel 0 m ?w
+sintel 20 m w
+sintel 30 w ?m
+sintel 40 m ?sw
+sintel 50 ?msw
+sintel 60 ?msc
+sintel 90 m
+sintel 120 s ?m
+sintel 150 s ?m
+sintel 180 ?sm
+sintel 210 ?sm
+sintel 240 m
+sintel 270 ?ms
+sintel 300 m ?sg
+sintel 330 m ?sg
+sintel 360 m
+sintel 390 m ?w
+sintel 420 m ?w
+sintel 430 ?mswx
+sintel 450 s ?m
+sintel 480 m ?q
+sintel 510 ?msq
+sintel 540 ?mx
+sintel 570 ?msc
+sintel 600 ?msc
+sintel 630 m
+sintel 660 m
+sintel 690 q ?s
+sintel 700 ?qs
+sintel 720 m
+sintel 740 m ?g
+sintel 750 mg
+sintel 760 mg
+sintel 770 mg
+sintel 780 mg
+sintel 790 mg
+sintel 800 mg
+sintel 810 mg
+sintel 820 m ?g
+sintel 830 mg
+sintel 840 mg
+sintel 850 m ?g
+sintel 860 mg
+sintel 870 mg
+tos 0 s ?mv
+tos 30 s ?m
+tos 60 ms
+tos 90 ?mx
+tos 100 m ?x
+tos 120 m ?sw
+tos 150 m ?xs
+tos 160 m ?x
+tos 170 m ?x
+tos 180 m ?x
+tos 200 sm ?x
+tos 210 s ?mxc
+tos 240 sm
+tos 270 m ?s
+tos 300 sm
+tos 330 sm ?x
+tos 360 sm
+tos 390 sm
+tos 420 sm ?x
+tos 440 ?mx
+tos 450 m
+tos 480 ?mxs
+tos 510 m ?sv
+tos 520 ?mx
+tos 540 ?msx
+tos 570 m ?xs
+tos 600 m ?g
+tos 630 m
+tos 660 m
+tos 690 m
+tos 720 ?msv
+notld 0 m
+notld 10 m
+notld 30 m
+notld 90 m ?v
+notld 120 m ?v
+notld 240 sm
+notld 360 s ?m
+notld 420 ?msc
+notld 480 m ?s
+notld 600 m ?c
+notld 720 m ?s
+notld 840 s ?m
+notld 960 s m
+notld 1080 m ?sc
+notld 1200 m ?x
+notld 1320 m
+notld 1440 mh
+notld 1450 mh
+notld 1560 s ?mh
+notld 1680 s
+notld 1800 s ?c
+notld 1810 s ?c
+notld 1820 s ?c
+notld 1920 s ?q
+notld 2040 s ?m
+notld 2160 s ?m
+notld 2280 s ?m
+notld 2400 s ?m
+notld 2520 s ?m
+notld 2640 s ?m
+notld 2760 m ?s
+notld 2880 s ?m
+notld 3000 s ?m
+notld 3120 s ?m
+notld 3240 s ?m
+notld 3360 s ?m
+notld 3480 s ?m
+notld 3600 s ?m
+notld 3720 s ?m
+notld 3840 s ?m
+notld 3960 s m
+notld 4080 m ?s
+notld 4200 m ?sx
+notld 4320 m ?sv
+notld 4440 m ?sh
+notld 4560 s
+notld 4680 s ?m
+notld 4800 s
+notld 4920 m ?sh
+notld 5040 ?msc
+notld 5160 ?msc
+notld 5180 m ?sc
+notld 5280 x ?mh
+notld 5300 ?mxh
+notld 5400 v ?m
+notld 5450 s ?m
+notld 5500 d ?msv
+notld 5520 s ?mv
+notld 5640 sm
+lang30 190 q
+lang30 200 q
+lang30 1620 q
+lang30 1630 q
+notld 1400 m ?h
+notld 1410 mh
+notld 1420 m ?h
+notld 1430 mh
+notld 1460 mh
+notld 1470 sh ?m
+notld 4140 ?mcsvw
+notld 4150 m ?cv
+notld 4160 m ?cs
+notld 4260 m ?cv
+notld 4270 m ?cs
+notld 4280 m ?cv
+notld 5380 ?vdmw
+notld 5390 v ?md
+notld 5410 v ?m
+notld 5420 v ?mdx
+notld 5560 ?qm
+notld 5580 s ?m
+tos 140 m ?x
+tos 340 s ?mx
+tos 580 m ?xs
+notld 440 m ?c
+notld 450 m ?c
+notld 5140 mc
+notld 5150 mc
+notld 5590 ?qsm
+notld 5600 s ?m
+lang30 10 gm
+lang30 50 gm
+lang30 90 gm
+lang30 130 m ?sg
+lang30 170 sm
+lang30 210 gm ?s
+lang30 250 m ?g
+lang30 290 m ?g
+lang30 330 m
+lang30 370 sm
+lang30 410 s ?m
+lang30 450 gm ?s
+lang30 490 gm
+lang30 530 m ?gs
+lang30 570 gm ?s
+lang30 610 m
+lang30 650 gm ?s
+lang30 690 m ?s
+lang30 730 m ?g
+lang30 770 gms
+lang30 810 sm
+lang30 850 m ?g
+lang30 890 gm ?s
+lang30 930 s ?m
+lang30 970 s ?m
+lang30 1010 m
+lang30 1050 gm ?s
+lang30 1090 s ?m
+lang30 1130 m ?g
+lang30 1170 m ?g
+lang30 1210 m ?g
+lang30 1250 ?msx
+lang30 1290 m
+lang30 1330 s ?m
+lang30 1370 gm
+lang30 1410 gm
+lang30 1450 gm ?s
+lang30 1490 gm ?s
+lang30 1530 gm ?s
+lang30 1570 sm
+lang30 1610 m ?g
+lang30 1650 sm
+lang30 1690 m ?sg
+lang30 1730 m
+lang30 1770 gm
