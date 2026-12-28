@@ -91,6 +91,12 @@ python scripts/run.py <video file or link> --nur-anker
 
 `setup.py` creates `.venv`, installs `requirements.txt` and checks for ffmpeg, yt-dlp and Ollama. `run.py` is the single command on every OS; extra modes: `run.py batch <folder> [options]` (analyse every video in a folder, one after another), `run.py hidden ...` (hidden shapes), `run.py real ...`, `run.py test`, `run.py clean` (output folders). Set `VIDEO_SENSE_OUT` to change the output folder.
 
+**Then just ask.** Three prompts to try:
+
+- "Watch this reel and tell me what makes it feel fast: <file or link>"
+- "Do the cuts in edit.mp4 land on the beat? Which ones are off, and by how much?"
+- "This clip looks like plain noise. Is anything hidden in it?"
+
 Export cuts and beats of a finished analysis as a CSV table (columns `type`, `seconds`, `frame`):
 
 ```
@@ -151,6 +157,19 @@ The noise tests generate their own videos. Measured scores (overlap of the found
 - The helper model (without `--nur-anker`) and the A-or-B embeddings additionally need OpenVINO or PyTorch and download models.
 - The program cannot really listen: music is only known as tempo, loudness, sections and a rough category.
 - Music analysis limits: section boundaries are accurate to about one beat, so a cut counts as "on a boundary" within one beat plus 0.1 s (0.25 to 0.75 s), and chance is computed with the same window. Key and chords are rough estimates and unreliable on clips under 30 s, over speech or over percussion. Mood is estimated from sound alone. Only the first 5 minutes of the sound are analysed. Switch it off with `--ohne-musik` (`--no-music`).
+
+## Privacy: what it runs, downloads and sends
+
+video-sense has no server, no account and no telemetry. Videos are measured on your computer, and the project never receives any data.
+
+- **Runs:** its own Python scripts, `ffmpeg`/`ffprobe`, and `yt-dlp` for links. No hooks, nothing in the background.
+- **Installs:** `setup.py` creates a virtual environment and installs `requirements.txt` from PyPI, once, when you or your agent start it.
+- **Downloads:** the speech model (about 460 MB, from Hugging Face, on the first run with speech). If you give a link, `yt-dlp` fetches that video, its description and its subtitles from the platform. Only analyse videos you are allowed to download.
+- **Sends:** nothing, with one optional exception: if Ollama is running with the listening model, up to 60 seconds of the sound go to `http://localhost:11434`, which is your own computer unless you set `OLLAMA_URL` to another one. `--no-listening` switches this off.
+- **Stores:** reports, pictures and downloaded videos in the output folder until you delete them (`run.py clean`).
+- **Your AI agent** reads the report and the pictures. What happens to them there is covered by the privacy policy of that agent, not by video-sense.
+
+Questions or problems: [open an issue](https://github.com/clean09/video-sense/issues). Security: see [SECURITY.md](SECURITY.md).
 
 ## Contribute
 

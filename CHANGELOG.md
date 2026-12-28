@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- README section on what video-sense runs, downloads, sends and stores, example prompts, a security policy and a plugin icon.
 - "At a glance" on top of the report: the measured key facts, a hidden-shape hint and where to look first.
 - "For the AI reading this": what the report is and what the reading model has to do itself; `run.py guide` and `AGENTS.md` for agents.
 - A second run on the same video with the same options reuses the measurement (`cache.json`); `--fresh` measures again.
