@@ -90,6 +90,7 @@ jobs:
           python tests/test_zeitliste.py
           python tests/test_zeige.py
           python tests/test_uebersicht.py
+          python tests/test_show_followups.py
           python ab/tests/test_geschmack.py
           python ab/tests/test_server.py
           python ab/tests/test_clips_schneiden.py

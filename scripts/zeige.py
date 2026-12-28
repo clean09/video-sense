@@ -337,13 +337,22 @@ def show(folder, span, width=None, count=None, video=None):
     else:
         a, b = start, end
         wanted = count or max(4, min(12, int(math.ceil(end - start)) + 1))
-        wanted, columns, w, h = sheet_layout(info, max(1, min(MAX_FRAMES, wanted)), width)
+        wanted = sheet_layout(info, max(1, min(MAX_FRAMES, wanted)), width)[0]
         chosen = choose_times(start, end, fps, cuts, wanted)
-        found = pictures(path, info, [t for t, _ in chosen], w)
-        labels = [("%s%s" % (zeit(t), "  cut" if is_cut else ""), is_cut) for t, is_cut in chosen]
-        picture = draw_sheet(found, labels, columns, w, h,
-                             "%s  %s  (yellow: first picture after a cut)" % (Path(path).name, _span(start, end)))
-        head = "%s of %s, %d pictures in time order" % (_span(start, end), zeit(measured["dauer"]), len(chosen))
+        if len(chosen) == 1:                            # no sheet around a single picture: it would be half empty
+            t = chosen[0][0]
+            picture = pictures(path, info, [t], single_width(info, width))[0]
+            if picture is None:
+                raise RuntimeError("no picture at %s" % zeit(t))
+            head = "%s of %s, 1 picture (at %s)" % (_span(start, end), zeit(measured["dauer"]), zeit(t))
+        else:
+            # a short range can give fewer pictures than wanted: lay out what is there
+            _, columns, w, h = sheet_layout(info, len(chosen), width)
+            found = pictures(path, info, [t for t, _ in chosen], w)
+            labels = [("%s%s" % (zeit(t), "  cut" if is_cut else ""), is_cut) for t, is_cut in chosen]
+            picture = draw_sheet(found, labels, columns, w, h, "%s  %s  (yellow: first picture after a cut)"
+                                 % (Path(path).name, _span(start, end)))
+            head = "%s of %s, %d pictures in time order" % (_span(start, end), zeit(measured["dauer"]), len(chosen))
     schreibe_bild(target, picture, [bildstrom.cv2.IMWRITE_JPEG_QUALITY, 90])
     lines = [head, "IMAGE: %s (%dx%d)" % (target.resolve(), picture.shape[1], picture.shape[0])] + notes
     lines += facts(folder, anker, motion, text, shapes, a, b)

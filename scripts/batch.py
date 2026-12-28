@@ -4,9 +4,11 @@
 
 Options are passed on to erleben.py. Files that are not videos are skipped.
 At the end one overview of all of them is written: uebersicht.md (a table) and uebersicht.jpg (a tile per video),
-in <output base>/uebersicht-<folder name>/ (uebersicht.py).
+in <output base>/uebersicht-<folder name>-<id of its path>/ (uebersicht.py), so equally named folders stay apart.
 --out/--ausgabe is refused: each video keeps its own output folder.
 """
+import hashlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -42,14 +44,16 @@ def error_reason(result):
 def overview(folder, measured):
     """Writes the overview next to the output folders and prints where it is. Never stops the batch."""
     base = next((Path(ordner).parent for _, ordner, error in measured if error is None and ordner), None)
-    if base is None:
-        return []
+    if base is None:                    # every video failed: still find and remove an earlier overview
+        base = Path(os.environ.get("VIDEO_SENSE_OUT") or ROOT / "ausgabe")
     try:
         sys.path.insert(0, str(ROOT))
         sys.path.insert(0, str(ROOT / "scripts"))
         from erleben import kurzname
         import uebersicht
-        written = uebersicht.write(measured, base / ("uebersicht-" + kurzname(folder.resolve().name)))
+        source = folder.resolve()
+        digest = hashlib.sha1(os.path.normcase(str(source)).encode("utf-8")).hexdigest()[:6]
+        written = uebersicht.write(measured, base / ("uebersicht-%s-%s" % (kurzname(source.name), digest)))
     except Exception as e:
         print(f"Note: overview of all videos failed: {e}", file=sys.stderr)
         return []

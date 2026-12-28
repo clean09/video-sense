@@ -119,7 +119,7 @@ class Overview(unittest.TestCase):
         with mock.patch.object(batch.subprocess, "run", side_effect=fake_run), \
                 mock.patch.object(uebersicht, "picture", return_value=None), contextlib.redirect_stdout(out):
             self.assertEqual(batch.main([str(videos)]), 0)
-        self.assertIn("OVERVIEW: %s" % (self.root / "out" / "uebersicht-my-reels" / "uebersicht.md"), out.getvalue())
+        self.assertRegex(out.getvalue(), r"OVERVIEW: .*uebersicht-my-reels-[0-9a-f]{6}.uebersicht\.md")
         self.assertIn("read uebersicht.md", out.getvalue())
 
 
