@@ -32,6 +32,14 @@ UNCHANGED = 0.0015
 # Lines lower than this share of the long side (menus of screen recordings, fine print) are
 # not recognised: they cost most of the time and drown the text a viewer actually reads.
 MIN_HEIGHT = 0.015
+# A source larger than OCR_SIDE is shrunk before detection, which loses small print such as a
+# column of lyrics. When a frame shows lettering close to the limit, tiles of the original are
+# read at full resolution and lines down to SMALL_HEIGHT are added.
+SMALL_TRIGGER, SMALL_HEIGHT, SMALL_MAX = 0.02, 0.009, 0.03
+# Screen recordings show dozens of small menu lines per frame; those stay out (and would cost
+# minutes), so the tiles are only read in frames with at most this many detected lines.
+SMALL_MAX_LINES = 10
+TILE_OVERLAP = 200
 # text.md is meant to be read by a model; text.json always holds every event.
 MD_ROWS = 120
 LAYER_NOTE = ("Layer is a measured guess. Check the proof image: the box marks exactly where "
@@ -207,11 +215,12 @@ def reuse(cache, gray, rect):
     return None
 
 
-def recognise(engine, frame, cache):
+def recognise(engine, frame, cache, min_height=MIN_HEIGHT, heights=None):
     """All text lines of one frame as dicts with relative box [x0, y0, x1, y1].
 
     cache holds the lines of the frame read before; it is replaced in place. Recognition
-    is by far the slowest step, so unchanged lines are not recognised again.
+    by far the slowest step, so unchanged lines are not recognised again.
+    min_height is relative to the long side; heights collects the height of every detected box.
     """
     height, width = frame.shape[:2]
     boxes = engine(frame, use_det=True, use_cls=False, use_rec=False).boxes
@@ -220,7 +229,9 @@ def recognise(engine, frame, cache):
     for quad in [] if boxes is None else np.float32(boxes):
         x0, y0 = np.clip(quad.min(axis=0), 0, (width, height)).astype(int)
         x1, y1 = np.clip(np.ceil(quad.max(axis=0)), 0, (width, height)).astype(int)
-        if x1 <= x0 or y1 <= y0 or y1 - y0 < MIN_HEIGHT * max(width, height):
+        if heights is not None:
+            heights.append(float(y1 - y0) / max(width, height))
+        if x1 <= x0 or y1 <= y0 or y1 - y0 < min_height * max(width, height):
             continue
         rect = (int(x0), int(y0), int(x1), int(y1))
         entry = reuse(cache, gray, rect)
@@ -247,6 +258,44 @@ def recognise(engine, frame, cache):
     return found
 
 
+def tile_starts(length, size=OCR_SIDE, overlap=TILE_OVERLAP):
+    """Left (or top) edges of overlapping tiles that cover length; the last one ends at length."""
+    if length <= size:
+        return [0]
+    count = 1 + -(-(length - size) // (size - overlap))
+    return [round(i * (length - size) / (count - 1)) for i in range(count)]
+
+
+def small_print(engine, frame, caches, found):
+    """Lines of the full-resolution frame that the shrunk picture did not give (small print).
+
+    caches holds one recognition cache per tile; found are the lines already read.
+    """
+    height, width = frame.shape[:2]
+    long_side = max(width, height)
+    added = []
+    for top in tile_starts(height):
+        for left in tile_starts(width):
+            tile = frame[top:top + OCR_SIDE, left:left + OCR_SIDE]
+            th, tw = tile.shape[:2]
+            for d in recognise(engine, tile, caches.setdefault((left, top), []),
+                               min_height=SMALL_HEIGHT * long_side / max(tw, th)):
+                box = [(left + d["box"][0] * tw) / width, (top + d["box"][1] * th) / height,
+                       (left + d["box"][2] * tw) / width, (top + d["box"][3] * th) / height]
+                if (box[3] - box[1]) * height > SMALL_MAX * long_side:
+                    continue
+                d["quad"] = [[(left + x * tw) / width, (top + y * th) / height] for x, y in d["quad"]]
+                d["box"] = box
+                same = [o for o in found + added if overlap(o["box"], box) > 0.5]
+                if not same:
+                    added.append(d)
+                elif (all(o in added for o in same)
+                      and len(d["text"]) > max(len(o["text"]) for o in same)):
+                    # The same line cut by the edge of the neighbouring tile: keep the longer piece.
+                    added = [o for o in added if o not in same] + [d]
+    return added
+
+
 def sample_video(video, engine, fps, cuts):
     """Read the video once, front to back. Returns (samples, duration, ocr_calls).
 
@@ -260,6 +309,7 @@ def sample_video(video, engine, fps, cuts):
         video_fps = 30.0
     pending_cuts = list(cuts)
     samples, previous_small, detections, cache = [], None, [], []
+    tile_caches = {}
     flow_engine = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
     gap, waiting = max(1, round(FLOW_GAP * video_fps)), None
     index, calls, time, next_sample = 0, 0, -1.0, 0.0
@@ -290,6 +340,7 @@ def sample_video(video, engine, fps, cuts):
             continue
         while next_sample - half_frame <= time:
             next_sample += 1.0 / fps
+        original = frame
         scale = min(1.0, OCR_SIDE / max(frame.shape[:2]))
         if scale < 1.0:
             frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
@@ -297,7 +348,11 @@ def sample_video(video, engine, fps, cuts):
                            interpolation=cv2.INTER_AREA)
         if (previous_small is None or small.shape != previous_small.shape
                 or np.mean(cv2.absdiff(small, previous_small) > 24) >= UNCHANGED):
-            detections = recognise(engine, frame, cache)
+            heights = []
+            detections = recognise(engine, frame, cache, heights=heights)
+            if (scale < 1.0 and len(heights) <= SMALL_MAX_LINES
+                    and any(h < SMALL_TRIGGER for h in heights)):
+                detections += small_print(engine, original, tile_caches, detections)
             previous_small = small
             calls += 1
         thumb = cv2.resize(small, (32, 32), interpolation=cv2.INTER_AREA)
