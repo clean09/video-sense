@@ -36,6 +36,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Motion timing was missing for long videos (overflow from about 1030 events, e.g. 30 minutes), and tracking the beat of a 2 hour video needed 6 GB of memory; it now needs about 2 GB, with the same results.
 - The camera column of the scene table said "stand" for a video "At a glance" called 100 % moving; both now give the same result in the same words.
 - `run.py hidden` no longer prints the raw number arrays.
 - On-screen text: small print of videos larger than 960 px (such as a column of lyrics) is read in full-resolution tiles.
