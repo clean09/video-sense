@@ -1,7 +1,7 @@
 numpy
 scipy
 opencv-python-headless
-librosa
+librosa>=0.10
 soundfile
 matplotlib
 pillow
