@@ -39,13 +39,13 @@ def nummer(b):
     return sum(1 << k for k in range(BITS) if b[:, int((k + 0.3) * w):int((k + 0.7) * w)].mean() > 127)
 
 
-def schreibe(pfad, anzahl, behalten=None, extra=()):
+def schreibe(pfad, anzahl, behalten=None, extra=(), codec=("libx264", "-g", "60")):
     """Frames 0..anzahl-1 at 30 fps; `behalten` is a select expression for a variable frame rate."""
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "320x180", "-r", "30",
            "-i", "-"]
     if behalten:
         cmd += ["-vf", "select='%s'" % behalten, "-fps_mode", "vfr"]
-    cmd += ["-c:v", "libx264", "-g", "60", "-pix_fmt", "yuv420p", *extra, str(pfad)]
+    cmd += ["-c:v", *codec, "-pix_fmt", "yuv420p", *extra, str(pfad)]
     subprocess.run(cmd, input=b"".join(bild(n).tobytes() for n in range(anzahl)), check=True)
 
 
@@ -130,6 +130,22 @@ def main():
             pruefe("bilder_bei %s: the very frames" % name,
                    [None if b is None else nummer(b) for b in bilder] == [0, 100, 239, None])
         pruefe("bilder_bei width", bildstrom.bilder_bei(str(mp4), [1.0], seite=160)[0].shape == (90, 160, 3))
+
+        # AVI with B-frames: any seek close to the start gives a later or a broken picture.
+        for name, codec in (("x264.avi", ("libx264", "-g", "60", "-bf", "3")), ("mpeg4.avi", ("mpeg4", "-bf", "2"))):
+            avi = tmp / name
+            schreibe(avi, 240, codec=codec)
+            nummern, t = lies(avi)
+            wahl = [0, 1, 2, 3, 21, 60, 61, 160, 239]
+            bilder = bildstrom.bilder_bei(str(avi), [t[k] for k in wahl])
+            gesehen = [None if b is None else nummer(b) for b in bilder]
+            pruefe("bilder_bei %s: the very frames" % name, nummern == list(range(240)) and gesehen == wahl,
+                   str(gesehen))
+
+        for ordner in ("nb_100%", "nb_50%d"):
+            neben = {"ordner": str(tmp / ordner)}
+            anzahl = len(lies(mp4, 0, 3.0, neben=neben)[0])
+            pruefe("side output into folder %s" % ordner, anzahl == 90 and len(neben.get("liste", [])) == 3)
 
         leer = tmp / "kein.mp4"
         leer.write_bytes(b"not a video")

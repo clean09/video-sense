@@ -6,6 +6,7 @@ for every section, so neighbouring sections fit together without a gap or a doub
 """
 import json
 import math
+import os
 import queue
 import re
 import subprocess
@@ -124,7 +125,8 @@ def _lauf(video, kenn, suche, ende, breite, hoehe, neben):
                 kenn, skala, wahl, seite_b, seite_h)
             cmd += ["-filter_complex", graph, "-map", "[haupt]", durchreichen, "passthrough", "-f", "rawvideo", "-",
                     "-map", "[neben]", durchreichen, "passthrough", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2",
-                    str(Path(ordner) / "%07d.jpg")]
+                    # image2 reads the whole path as a pattern: a "%" in the folder name has to be doubled.
+                    os.path.join(str(Path(ordner)).replace("%", "%%"), "%07d.jpg")]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         zeiten, rest = queue.Queue(), deque(maxlen=20)
         leser = threading.Thread(target=_protokoll, args=(proc.stderr, zeiten, rest), daemon=True)
@@ -223,18 +225,21 @@ def bloecke(video, von_s=0.0, bis_s=None, seite=SEITE, block=BLOCK, neben=None):
 def bilder_bei(video, zeiten, seite=SEITE_GROSS, jobs=4):
     """One BGR picture per time (the first frame at or after it), None where there is none.
 
-    Each picture costs one seek, so this is for chosen frames, not for every second of a long film.
+    Each picture costs one seek and decodes VORLAUF_S seconds before it (a seek alone can show a
+    broken picture in AVI), so this is for chosen frames, not for every second of a long film.
     """
     i = info(video)
     breite, hoehe = masse(i["breite"], i["hoehe"], seite)
 
     def eines(t):
         # 1 ms earlier, so a time taken from bloecke() hits that very frame despite rounding.
-        ab, vorlauf = max(0.0, t - 0.001), 0.0
+        ab, vorlauf = max(0.0, t - 0.001), VORLAUF_S
         while True:
             suche = max(0.0, ab - vorlauf)
-            cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", "-nostdin", "-threads", "1", "-copyts",
-                   "-ss", "%.6f" % suche, "-i", video, "-map", "0:%d" % i["index"], "-frames:v", "1", "-vf",
+            cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", "-nostdin", "-threads", "1", "-copyts"]
+            if suche > 0:       # "-ss 0" is still a seek and can skip the first frames (AVI with B-frames)
+                cmd += ["-ss", "%.6f" % suche]
+            cmd += ["-i", video, "-map", "0:%d" % i["index"], "-frames:v", "1", "-vf",
                    "showinfo=checksum=0,select='gte(t,%.6f)',scale=%d:%d:flags=area,format=bgr24"
                    % (ab + i["start"] if t > 0 else -1e9, breite, hoehe),
                    "-f", "rawvideo", "-"]
@@ -245,10 +250,9 @@ def bilder_bei(video, zeiten, seite=SEITE_GROSS, jobs=4):
             if basis and stempel and stempel.group(1) != "NOPTS":
                 erster = int(stempel.group(1)) * int(basis.group(1)) / int(basis.group(2)) - i["start"]
             # A seek can land behind the wanted time (MPEG-TS): an earlier frame must come first.
-            gut = suche == 0 or (erster is not None and erster <= ab + 0.001)
-            if gut:
+            if suche == 0 or (erster is not None and erster < ab):
                 break
-            vorlauf = max(4.0, vorlauf * 4)
+            vorlauf *= 4
         if len(p.stdout) < breite * hoehe * 3:
             return None
         return np.frombuffer(p.stdout[:breite * hoehe * 3], dtype=np.uint8).reshape(hoehe, breite, 3).copy()
