@@ -661,7 +661,7 @@ def code_version():
     erleben.py keeps the cache; any change to a measurement starts afresh."""
     import inspect
     summe = hashlib.sha256()
-    dateien = [f for f in PROJEKT.glob("*.py") if f.name not in ("erleben.py", "sammelbild.py")]
+    dateien = [f for f in PROJEKT.glob("*.py") if f.name not in ("erleben.py", "sammelbild.py", "kapitel.py", "zeitliste.py")]
     dateien += list((PROJEKT / "scripts").glob("*.py")) + list((PROJEKT / "hoerbild").rglob("*.py"))
     for f in sorted(dateien):
         summe.update(f.relative_to(PROJEKT).as_posix().encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
