@@ -11,10 +11,12 @@
 
 The old German subcommands (bewegung, echt, aufraeumen, anleitung) and options (--aelter-als, --nur-bilder) still work.
 
-Uses the venv created by scripts/setup.py (<repo>/.venv or ~/.video-sense/venv).
+Uses the venv created by scripts/setup.py ($VIDEO_SENSE_VENV, <repo>/.venv, the .venv of the main checkout
+if <repo> is a git worktree, or ~/.video-sense/venv).
 Output goes to <repo>/ausgabe/<name>/ (or $VIDEO_SENSE_OUT/<name>/; if the repo is read-only: ~/.video-sense/ausgabe).
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -22,16 +24,38 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def main_checkout():
+    """The main checkout if ROOT is a git worktree of it, else None."""
+    try:
+        common = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"],
+                                         stderr=subprocess.DEVNULL).decode("utf-8").strip()
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        return None
+    common = (ROOT / common).resolve()
+    return common.parent if common.name == ".git" and common.parent != ROOT else None
+
+
 def find_python():
     cands = []
     if os.environ.get("VIDEO_SENSE_VENV"):
         cands.append(Path(os.environ["VIDEO_SENSE_VENV"]))
-    cands += [ROOT / ".venv", Path.home() / ".video-sense" / "venv"]
+    cands.append(ROOT / ".venv")
+    haupt = main_checkout()                     # a git worktree has no .venv of its own
+    if haupt:
+        cands.append(haupt / ".venv")
+    cands.append(Path.home() / ".video-sense" / "venv")
     for v in cands:
         p = v / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         if p.exists():
             return str(p)
-    sys.exit("video-sense is not set up yet. Run once:  python %s" % (ROOT / "scripts" / "setup.py"))
+    sys.exit("video-sense is not set up yet. Run once:  python %s\n"
+             "Already set up somewhere else? Set VIDEO_SENSE_VENV to that venv folder." % (ROOT / "scripts" / "setup.py"))
+
+
+def without_raw_maps(out):
+    """bewegungsbild.py also prints its raw half-split maps (roh_a, roh_b): pages of number arrays that
+    are of no use on the console. All figures stay; the maps are in the pictures of the output folder."""
+    return re.sub(rb",\s*'roh_[ab]':\s*\{[^{}]*\}", b"", out)
 
 
 SUBCOMMANDS = {"batch": "scripts/batch.py", "hidden": "bewegungsbild.py", "real": "tests/auswerten_echt.py",
@@ -106,7 +130,12 @@ def main():
             probe.mkdir(exist_ok=True)
         except OSError:
             env["VIDEO_SENSE_OUT"] = str(Path.home() / ".video-sense" / "ausgabe")
-    sys.exit(subprocess.call([find_python(), str(script)] + rest, env=env))
+    cmd = [find_python(), str(script)] + rest
+    if script.name == "bewegungsbild.py":
+        done = subprocess.run(cmd, env=env, stdout=subprocess.PIPE)
+        sys.stdout.buffer.write(without_raw_maps(done.stdout))
+        sys.exit(done.returncode)
+    sys.exit(subprocess.call(cmd, env=env))
 
 
 if __name__ == "__main__":
