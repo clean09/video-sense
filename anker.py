@@ -68,7 +68,7 @@ def sonde(video):
     try:
         p = subprocess.run(
             ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", video],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         j = json.loads(p.stdout or "{}")
         for s in j.get("streams", []):
             if s.get("codec_type") == "video" and info["fps"] is None:
