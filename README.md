@@ -89,7 +89,7 @@ python scripts/setup.py          # Windows: py scripts\setup.py   (or scripts\se
 python scripts/run.py <video file or link> --nur-anker
 ```
 
-`setup.py` creates `.venv`, installs `requirements.txt` and checks for ffmpeg, yt-dlp and Ollama. `run.py` is the single command on every OS; extra modes: `run.py batch <folder> [options]` (analyse every video in a folder, one after another), `run.py hidden ...` (hidden shapes), `run.py real ...`, `run.py test`, `run.py clean` (output folders). Set `VIDEO_SENSE_OUT` to change the output folder.
+`setup.py` creates `.venv`, installs `requirements.txt` and checks for ffmpeg, yt-dlp and Ollama. `run.py` is the single command on every OS; extra modes: `run.py batch <folder> [options]` (analyse every video in a folder, then one overview of all), `run.py show <output folder> <time|from-to>` (look at one place again), `run.py hidden ...` (hidden shapes), `run.py real ...`, `run.py test`, `run.py clean` (output folders). Set `VIDEO_SENSE_OUT` to change the output folder.
 
 **Then just ask.** Three prompts to try:
 
@@ -137,6 +137,10 @@ Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / 
 A second run on the same video (same file content or same link) with the same measuring options reuses the measurement in the output folder (`cache.json`) and only writes the report again; it prints `cache: reused <folder>`. Changed code in a measuring module also measures again. A run in which a part failed (speech, music, listening model, motion timing, on-screen text, hidden-shape search) is not cached, so the next run tries it again.
 
 Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschnitt x,y,w,h] [--von s] [--bis s] [--verlauf]`
+
+**Look at one place again:** `python scripts/run.py show <output folder> 12:00-12:30` takes pictures from the original video and writes a contact sheet with time stamps (at most 1.2 megapixels) into `<output folder>/zeige/`, and prints what was measured in that range: cuts, camera, motion, sound, music, spoken words and on-screen text. A single time (`show <output folder> 1:23`) gives one large picture. Options: `--breite N` (width of a picture), `--bilder N`, `--video <file>` if the video was moved.
+
+**Many videos:** `python scripts/run.py batch <folder>` ends with `uebersicht.md` (one row per video: length, cuts per minute, tempo, key, speech, on-screen text, mood and colours, what stands out) and `uebersicht.jpg` (one tile per video) in `<output base>/uebersicht-<folder name>/`, so an AI can compare them from two files.
 
 **Web interface:** `.venv\Scripts\python ui/server.py [--port 8765] [--no-browser]` opens a local page at `http://127.0.0.1:8765`. Paste a TikTok, Instagram or YouTube link or drop a video file anywhere on the page, choose *Fast* (skips the hidden-shape search) or *Thorough*, and follow the progress; the timeline, the overview picture, the report and the frame strips appear when they are ready. *Copy for Claude* copies the path to `bericht.md`. Earlier runs are listed and can be deleted (through `aufraeumen.py`). Standard library only; the server listens on 127.0.0.1 only, uploads land in `<output>/_eingang/`.
 

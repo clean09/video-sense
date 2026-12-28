@@ -2,7 +2,8 @@
 """Single entry point for video-sense on Windows, macOS and Linux.
 
     python scripts/run.py <video file or URL> [options]        analyse a video (erleben.py); --measure-only skips the video model
-    python scripts/run.py batch <folder> [options]             analyse every video in a folder, one after another
+    python scripts/run.py batch <folder> [options]             analyse every video in a folder, then one overview of all
+    python scripts/run.py show <outdir> <time|from-to> [--breite N]   pictures and measured facts of one place (zeige.py)
     python scripts/run.py timeline <outdir>                    chapters and a searchable timeline of a measured video (zeitliste.py)
     python scripts/run.py hidden <video> <outdir> [options]    hidden shapes in noise (bewegungsbild.py)
     python scripts/run.py real <video> <outdir> <from> <to> [x,y,w,h] [--verlauf]   hidden shapes in a real clip (tests/auswerten_echt.py)
@@ -10,7 +11,7 @@
     python scripts/run.py guide                                how an AI agent uses this tool, for agents without skill support
     python scripts/run.py clean [<outdir> ...|--older-than DAYS] [--images-only]   list or delete output folders (aufraeumen.py)
 
-The old German subcommands (bewegung, echt, aufraeumen, anleitung) and options (--aelter-als, --nur-bilder) still work.
+The old German subcommands (bewegung, echt, aufraeumen, anleitung; also zeige) and options (--aelter-als, --nur-bilder) still work.
 
 Uses the venv created by scripts/setup.py ($VIDEO_SENSE_VENV, <repo>/.venv, the .venv of the main checkout
 if <repo> is a git worktree, or ~/.video-sense/venv).
@@ -62,9 +63,10 @@ def without_raw_maps(out):
 
 
 SUBCOMMANDS = {"batch": "scripts/batch.py", "hidden": "bewegungsbild.py", "real": "tests/auswerten_echt.py",
-               "test": "tests/test_anker.py", "clean": "aufraeumen.py", "timeline": "zeitliste.py"}
+               "test": "tests/test_anker.py", "clean": "aufraeumen.py", "timeline": "zeitliste.py",
+               "show": "scripts/zeige.py"}
 ALIASES = {"bewegung": "hidden", "echt": "real", "aufraeumen": "clean",           # German names
-           "anleitung": "guide"}
+           "anleitung": "guide", "zeige": "show"}
 CLEAN_OPTIONS = {"--older-than": "--aelter-als", "--images-only": "--nur-bilder"}  # aufraeumen.py still takes German
 
 
@@ -84,9 +86,11 @@ Work sparingly (every image and every file you read costs tokens again on each l
   2. Look at sammelbild.jpg (the whole video in one picture), then at most the other images "Look at" lists.
      A hidden-shape hint must be followed: open its image.
   3. Look things up only when a question stays open: search bericht.md (grep) for the section or time, then open
-     one streifen/ or uebergaenge/ image for that moment. Do not read JSON files, whole folders of images or
-     the whole report.
-  4. Several videos: run "batch <folder>" first, then per video only the head and sammelbild.jpg.
+     one streifen/ or uebergaenge/ image for that moment, or run
+     python {run} show "<folder>" 1:23-1:40   (pictures from the video with time stamps plus what was measured
+     there; one time gives one large picture). Do not read JSON files, whole folders of images or the whole report.
+  4. Several videos: run "batch <folder>" first, read the uebersicht.md and uebersicht.jpg it names, then per
+     video only what an open question needs.
   5. Then write: a first impression, the few moments that matter with times, what carries the video.
 
 Your part

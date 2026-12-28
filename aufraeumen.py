@@ -34,6 +34,11 @@ EIGENE_ORDNER |= {"text_belege"}
 # Written by zeitliste.py; text, so --images-only keeps them.
 BEHALTEN |= {"timeline.tsv", "timeline_kurz.tsv"}
 EIGENE_DATEIEN |= {"timeline.tsv", "timeline_kurz.tsv"}
+# Pictures asked for with "show" (scripts/zeige.py).
+EIGENE_ORDNER |= {"zeige"}
+# The overview of a batch run (scripts/uebersicht.py) has a folder of its own.
+BEHALTEN |= {"uebersicht.md"}
+EIGENE_DATEIEN |= {"uebersicht.md", "uebersicht.jpg"}
 
 
 def groesse(p):
@@ -42,7 +47,16 @@ def groesse(p):
 
 def ist_ausgabe(p):
     p = Path(p)
-    return p.is_dir() and ((p / "anker.json").exists() or (p / "bericht.md").exists())
+    return p.is_dir() and ((p / "anker.json").exists() or (p / "bericht.md").exists() or ist_uebersicht(p))
+
+
+def ist_uebersicht(p):
+    """True for the folder of a batch overview: only its own first line counts, not the file name."""
+    try:
+        with open(Path(p) / "uebersicht.md", "rb") as datei:
+            return datei.readline().strip() == b"# video-sense batch overview"
+    except OSError:
+        return False
 
 
 def geaendert(p):

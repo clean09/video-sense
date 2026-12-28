@@ -42,7 +42,18 @@ Every image and file you read costs tokens again on each later turn. Stop as soo
    - `bewegungsbilder/...` when frames show only noise, grain or a uniform pattern (see `references/hidden-shapes.md`),
    - `text_belege/` for one line of text, `gesamtbild.png` for a denser grid, `zeitachse.png` for the motion curve.
 4. Do not read JSON files (`anker.json`, `motion.json`, `text.json`) or all images of a folder.
-5. Several videos: run `python <ROOT>/scripts/run.py batch <folder>` first, then per video only the head and `sammelbild.jpg`.
+5. Several videos: see "Many videos" below.
+
+**One moment or passage** (an open question about a time, a long video, "what happens at 12:30"): do not open whole image folders, ask for exactly that place:
+
+```
+python <ROOT>/scripts/run.py show "<output folder>" 12:30          # one large picture
+python <ROOT>/scripts/run.py show "<output folder>" 12:00-12:30    # contact sheet with time stamps
+```
+
+It takes the pictures from the original video (the file must still be there, `--video <file>` if it moved) and prints what was measured there: cuts, camera, motion, sound, music, the words spoken, on-screen text. Open the printed `IMAGE:` file. `--bilder N` sets the number of pictures, `--breite N` their width (for small text). Find the time first (report, or grep in `timeline.tsv` after `run.py timeline <output folder>`), then look.
+
+**Many videos** (compare, find what they share, collect ideas): `python <ROOT>/scripts/run.py batch <folder>`, then read the `uebersicht.md` it names (one row per video) and look at `uebersicht.jpg` (one tile per video, same numbers). Do this before any single report; open a video's head, `sammelbild.jpg` or `show` only for what these two cannot answer.
 
 Reading motion from stills: blur means speed and its direction is the direction of motion; sharp after blurred means something arrives and locks in; compare position and size of the same element across frames; combine with the camera column (zoom, pan) and the curve. Say so when something cannot be read safely.
 
