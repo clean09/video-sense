@@ -543,10 +543,20 @@ def ausschnitt_bild(video, v, von, bis, ausschnitt, datei, breite_min=600):
     return [int(ax + x0 * sx), int(ay + y0 * sy), int(round((x1 - x0) * sx)), int(round((y1 - y0) * sy))]
 
 
+def verteilt(liste, anzahl):
+    """At most `anzahl` entries of liste, spread evenly from the first to the last."""
+    if len(liste) <= anzahl:
+        return list(liste)
+    if anzahl < 2:
+        return liste[:max(0, anzahl)]
+    return [liste[int(round(i * (len(liste) - 1) / (anzahl - 1)))] for i in range(anzahl)]
+
+
 def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
     """Look for shapes that exist only in motion or flicker (bewegungsbild.versteckt).
 
-    A quick pre-check per section (scaled down, few frame pairs); the full maps only where it fires. A hit gets a
+    A quick pre-check per section (scaled down, few frame pairs); the full maps only for max_voll of the sections
+    where it fires, spread evenly over the video. A hit gets a
     close-up versteckt_ausschnitt.png, so the reader can see for itself what is hidden. Returns report lines (also kept
     in VERBORGEN, details in VERBORGEN_INFO). Never raises.
     """
@@ -558,7 +568,7 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
     try:
         from bewegungsbild import versteckt
         ziel = Path(ordner) / "bewegungsbilder"
-        geprueft, voll, weitere = 0, 0, []
+        geprueft, gefeuert = 0, []
         for nr, von, bis in pruef_abschnitte(anker, max_abschnitte=max_abschnitte):
             try:
                 ausschnitt = rauschbereich(video, von, bis)
@@ -568,12 +578,15 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
                 if v is None:
                     continue
                 geprueft += 1
-                if not verborgen_stufe(v):
-                    continue
-                if voll >= max_voll:
-                    weitere.append(f"{von:.1f}-{bis:.1f}")
-                    continue
-                voll += 1
+                if verborgen_stufe(v):
+                    gefeuert.append((nr, von, bis, ausschnitt))
+            except Exception as e:
+                print(f"Note: check {von:.1f}-{bis:.1f} s failed: {e}", file=sys.stderr)
+                VERBORGEN_FEHLER.append(f"{von:.1f}-{bis:.1f} s")
+        gewaehlt = verteilt(gefeuert, max_voll)
+        weitere = [f"{t[1]:.1f}-{t[2]:.1f}" for t in gefeuert if t not in gewaehlt]
+        for nr, von, bis, ausschnitt in gewaehlt:
+            try:
                 unter = ziel / f"szene_{nr:02d}_{von:.1f}s"
                 v = versteckt(str(video), str(unter), von, bis, ausschnitt, max_paare=90)
                 stufe = verborgen_stufe(v)
@@ -645,7 +658,7 @@ def code_version():
     dateien += list((PROJEKT / "scripts").glob("*.py")) + list((PROJEKT / "hoerbild").rglob("*.py"))
     for f in sorted(dateien):
         summe.update(f.relative_to(PROJEKT).as_posix().encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
-    for funktion in (rauschbereich, pruef_abschnitte, verborgen_stufe, ausschnitt_bild, verborgene_bewegung):
+    for funktion in (rauschbereich, pruef_abschnitte, verborgen_stufe, ausschnitt_bild, verteilt, verborgene_bewegung):
         summe.update(inspect.getsource(funktion).encode("utf-8"))
     return summe.hexdigest()[:16]
 
@@ -1066,6 +1079,7 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
     for s, ps in zip(anker["szenen"], anker.get("pro_szene", [])):
         kam = ps.get("kamera")
         kam = kam if isinstance(kam, str) else (kam or {}).get("art", "")
+        kam = KAMERA_EN.get(kam, kam)          # the same words as the Camera line of "At a glance"
         z.append(f"| {s['nr']} | {zeit(s['start'])}-{zeit(s['ende'])} | {ps.get('bewegung_mittel', '')} | {ps.get('verlauf', '')} "
                  f"| {kam} | {' '.join(ps.get('palette', [])[:4])} |")
     z += motion_zeilen(motion, ordner)
