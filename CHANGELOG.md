@@ -31,6 +31,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cut detection: jump cuts in front of the same background are found; light flashes, whip pans and fast zooms are no longer counted as cuts.
 - Cuts and motion: hard cuts on a shared dark background are found (#10, limeefun); foreground motion no longer leaks into the camera zoom estimate (#12, GodBoii); videos without cuts are reported as calm with their actual cuts (#65, shi1720).
 - Music and sound: no beat percentage without cuts (#39, Saikushal185); cuts and motion beyond the analysed sound are ignored (#40, Vuap12; #84, ReeceHarding); speech recognition failures are no longer reported as silence (#56, bferanmi806-sketch); `av` pinned for faster-whisper (#93, saaranshgarg1).
 - Files and downloads: clear errors for unreadable videos and failed downloads (#31, sabizzy) and for missing FFmpeg tools (#29, GodBoii); Unicode names and paths (#45, bferanmi806-sketch; #82, Yheo-Nr1); videos with the same file name stay apart (#45, bferanmi806-sketch); `quelle.json` is only used for its own video (#81, ReeceHarding).
