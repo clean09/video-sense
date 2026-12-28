@@ -1322,12 +1322,12 @@ def _sammelbild(video, ordner, anker, motion, text):
         import kapitel
         kapitelliste, anzahl = kapitel.finde(anker), None
         if kapitelliste:
-            # One picture per chapter: the longest shot in it, a second into it.
+            # One picture per chapter: the middle of the longest shot in it (a second in, it is often still black).
             je = []
             for k in kapitelliste:
                 innen = [s for s in szenen if k["start"] <= s[1] < k["ende"]]
                 _, start, laenge = max(innen, key=lambda s: s[2]) if innen else (0, k["start"], 2.0)
-                je.append((start + min(1.0, laenge / 2), f"CH{k['nr']}"))
+                je.append((start + laenge / 2, f"CH{k['nr']}"))
             punkte = je + punkte
             anzahl = min(36, max(16, len(je) + 8))
             texte, szenen = texte[:4], []

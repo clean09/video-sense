@@ -89,15 +89,19 @@ def table(anker, chapters, said):
 
 
 def quotes(said, a, b, count):
-    """Up to `count` speech lines of a..b: the longest of each equal part, so they span the chapter."""
-    out = []
+    """Up to `count` speech lines of a..b: the longest of each equal part, so they span the chapter; parts
+    without speech leave room for the longest other lines."""
+    long = lambda s: min(len(s[2]), QUOTE_CHARS)
+    inside = [s for s in said if a <= s[0] < b]
+    chosen = []
     for k in range(count):
         x, y = a + k * (b - a) / count, a + (k + 1) * (b - a) / count
-        inside = [s for s in said if x <= s[0] < y]
-        if inside:
-            start, _, text, sung = max(inside, key=lambda s: min(len(s[2]), QUOTE_CHARS))
-            out.append("- %s %s%s" % (clock(start), quoted(text), " (sung)" if sung else ""))
-    return out
+        part = [s for s in inside if x <= s[0] < y]
+        if part:
+            chosen.append(max(part, key=long))
+    chosen += sorted((s for s in inside if s not in chosen), key=long, reverse=True)[:count - len(chosen)]
+    return ["- %s %s%s" % (clock(start), quoted(text), " (sung)" if sung else "")
+            for start, _, text, sung in sorted(chosen)]
 
 
 def languages(anker):
@@ -194,7 +198,10 @@ def build(video, ordner, anker, motion, text, chapters, counts, state):
         if (ordner / "sammelbild.jpg").is_file() else []
     hidden = sorted(state["shapes"], key=lambda x: x["stage"] != "likely")
     if hidden and hidden[0].get("image"):
-        looks.append("`%s` - the hidden shape" % hidden[0]["image"])
+        image = Path(hidden[0]["image"])
+        if ordner.resolve() in image.resolve().parents:
+            image = image.resolve().relative_to(ordner.resolve())
+        looks.append("`%s` - the hidden shape" % image.as_posix())
     if counts:
         looks.append("`timeline_kurz.tsv` - outline, %d lines, safe to read" % counts[1])
     head += ["Look at, in this order:", *["%d. %s" % (i, x) for i, x in enumerate(looks, 1)], ""]
