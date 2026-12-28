@@ -10,12 +10,17 @@ Usage: python geraeusche.py <video|wav> [--from S] [--to S] [--step S]
 import argparse
 import subprocess
 import sys
+import tempfile
 
 import numpy as np
 
 import klang
 
 SR = klang.CLAP_SR
+# Every input is first turned into the WAV the analysis works on (mono, 16 bit, 22050 Hz; the 16 bit step also
+# fixes how surround sound is mixed down), so that a video and a WAV of its sound give the same classes.
+BAND_SR = 22050
+MAX_STEP_S = klang.FENSTER_S  # CLAP cuts longer pieces at a random place
 STEP_S = 10.0            # window length; the thresholds below were set on 10 s windows
 MIN_WINDOW_S = 1.0       # a shorter rest at the end is dropped
 BATCH = 8
@@ -41,8 +46,10 @@ OTHER_PROMPTS = [
 # Classes that often sound at the same time must not compete with each other.
 NOT_AGAINST = {"speech": {"singing"}, "singing": {"music"}, "music": {"singing"}}
 # A class counts as present when its margin is above this value. Set on 210 hand-labelled windows of
-# Sintel, Tears of Steel, Night of the Living Dead and a mixed 30 min clip reel.
-THRESHOLDS = {"speech": -0.135, "singing": 0.19, "music": -0.116}
+# Sintel, Tears of Steel, Night of the Living Dead and a mixed 30 min clip reel, with the files as input.
+# Precision/recall on those windows: speech 0.98/0.95, singing 0.89/0.89, music 0.99/0.97. On films left out
+# of the fit singing drops to about 0.7 (only 28 sung windows).
+THRESHOLDS = {"speech": -0.167, "singing": 0.211, "music": -0.064}
 STRONGEST = 5            # margin = own similarity minus the mean of the 5 strongest competitors
 
 _TEXT = {}
@@ -104,10 +111,15 @@ def _read_windows(path, start, end, step):
     cmd += ["-i", path]
     if end is not None:
         cmd += ["-t", "%.3f" % max(0.0, end - start)]
-    cmd += ["-vn", "-map", "0:a:0", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
+    cmd += ["-vn", "-map", "0:a:0", "-af",
+            "aformat=sample_fmts=s16:channel_layouts=mono:sample_rates=%d,aresample=%d" % (BAND_SR, SR),
+            "-f", "f32le", "-"]
     size = int(round(step * SR)) * 4
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # stderr goes to a file: a damaged track writes so much that an unread pipe would block ffmpeg for good
+    errors = tempfile.TemporaryFile()
+    proc = None
     try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors)
         i = 0
         while True:
             raw = proc.stdout.read(size)
@@ -117,15 +129,17 @@ def _read_windows(path, start, end, step):
             if len(raw) < size:
                 break
             i += 1
-        error = proc.stderr.read().decode("utf-8", "replace").strip()
         if proc.wait() != 0:
+            errors.seek(max(0, errors.seek(0, 2) - 1000))
+            error = errors.read().decode("utf-8", "replace").strip()
             raise RuntimeError("ffmpeg could not read the sound of %s: %s" % (path, error[-300:]))
     finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.stdout.close()
-        proc.stderr.close()
-        proc.wait()
+        if proc is not None:
+            if proc.poll() is None:
+                proc.kill()
+            proc.stdout.close()
+            proc.wait()
+        errors.close()
 
 
 def fenster(wav, von=0.0, bis=None, schritt_s=STEP_S):
@@ -135,8 +149,8 @@ def fenster(wav, von=0.0, bis=None, schritt_s=STEP_S):
     "silence" never comes together with another class. Returns None if the model cannot be loaded.
     Raises RuntimeError if the sound cannot be read (for example a video without audio).
     """
-    if schritt_s < MIN_WINDOW_S:
-        raise ValueError("step must be at least %g s" % MIN_WINDOW_S)
+    if not MIN_WINDOW_S <= schritt_s <= MAX_STEP_S:
+        raise ValueError("step must be between %g and %g s" % (MIN_WINDOW_S, MAX_STEP_S))
     result, pending = [], []
 
     def flush():
@@ -186,7 +200,7 @@ def main(argv=None):
     ap.add_argument("file", help="video or audio file")
     ap.add_argument("--from", dest="start", type=float, default=0.0, help="start in seconds")
     ap.add_argument("--to", dest="end", type=float, default=None, help="end in seconds")
-    ap.add_argument("--step", type=float, default=STEP_S, help="window length in seconds (default 10)")
+    ap.add_argument("--step", type=float, default=STEP_S, help="window length in seconds, 1 to 10 (default 10)")
     args = ap.parse_args(argv)
     try:
         result = fenster(args.file, args.start, args.end, args.step)

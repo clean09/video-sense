@@ -7,6 +7,7 @@ on errors. It checks the logic around the model, not how well CLAP hears.
 import os
 import sys
 import tempfile
+import threading
 import wave
 
 import numpy as np
@@ -86,6 +87,40 @@ with tempfile.TemporaryDirectory() as folder:
     r = g.fenster(path, von=20, bis=45, schritt_s=10)
     check("von and bis", [(w["start"], round(w["ende"])) for w in r] == [(20.0, 30), (30.0, 40), (40.0, 45)],
           [(w["start"], w["ende"]) for w in r])
+
+    try:
+        g.fenster(path, schritt_s=10.5)
+        check("step over 10 s is refused", False)
+    except ValueError:
+        check("step over 10 s is refused", True)
+
+    # a 48 kHz stereo source and the 22050 Hz WAV the analysis writes from it give the same samples
+    source, small = os.path.join(folder, "source.wav"), os.path.join(folder, "small.wav")
+    write_wav(source, 0.3 * np.random.default_rng(0).standard_normal(48000 * 12), 48000)
+    g.subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le",
+                      small], check=True)
+    a = np.concatenate([s for _, s in g._read_windows(source, 0.0, None, 10.0)])
+    b = np.concatenate([s for _, s in g._read_windows(small, 0.0, None, 10.0)])
+    check("same samples from source and analysis WAV", len(a) == len(b) and np.abs(a - b).max() < 1e-4,
+          (len(a), len(b)))
+
+    # a damaged track writes megabytes of errors before the sound ends; an unread pipe would block for good
+    noisy = ("import sys; sys.stderr.write('x' * 4000000); sys.stderr.flush();"
+             "sys.stdout.buffer.write(bytes(4 * 48000 * 2))")
+    real_popen, got = g.subprocess.Popen, []
+
+    def noisy_ffmpeg(cmd, **kwargs):
+        return real_popen([sys.executable, "-c", noisy], **kwargs)
+
+    def read_noisy():
+        got.extend(len(s) for _, s in g._read_windows(path, 0.0, None, 10.0))
+
+    g.subprocess.Popen = noisy_ffmpeg
+    reader = threading.Thread(target=read_noisy, daemon=True)
+    reader.start()
+    reader.join(60)
+    g.subprocess.Popen = real_popen
+    check("much error output does not block", not reader.is_alive() and got == [96000], got)
 
     check("command line", g.main([path, "--to", "20"]) == 0)
     check("missing file", g.main([os.path.join(folder, "missing.wav")]) == 1)
