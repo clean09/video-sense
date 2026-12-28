@@ -16,5 +16,9 @@
     "motion",
     "editing",
     "ffmpeg"
-  ]
+  ],
+  "displayName": "video-sense",
+  "documentationUrl": "https://github.com/clean09/video-sense/blob/main/docs/HOW-IT-WORKS.md",
+  "privacyPolicyUrl": "https://github.com/clean09/video-sense#privacy-what-it-runs-downloads-and-sends",
+  "supportUrl": "https://github.com/clean09/video-sense/issues"
 }

@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills" / "video-sense"
 OUT = ROOT / "directory-plugin"
 REFERENCES = ("hidden-shapes.md", "report-guide.md")
-SETUP_LINK = "https://github.com/clean09/video-sense#install-as-a-skill"
+REPO = "https://github.com/clean09/video-sense"
+SETUP_LINK = REPO + "#install-as-a-skill"
 
 DESCRIPTION = ("Lets Claude understand a video as a whole. Guides Claude through the reports of the free video-sense "
                "tool (cuts, motion, beat, speech, on-screen text, hidden shapes), which you install separately.")
@@ -81,6 +82,8 @@ def files():
     skill = swap(skill, ", `references/optional-extras.md` (helper model, taste trainer, scrolling reels, tests)", "")
     manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     manifest["description"] = DESCRIPTION
+    manifest.update(displayName="video-sense", documentationUrl=REPO + "/blob/main/docs/HOW-IT-WORKS.md",
+                    privacyPolicyUrl=REPO + "#privacy-what-it-runs-downloads-and-sends", supportUrl=REPO + "/issues")
     result = {".claude-plugin/plugin.json": json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
               "README.md": README, "LICENSE": (ROOT / "LICENSE").read_text(encoding="utf-8"),
               "skills/video-sense/SKILL.md": skill}
