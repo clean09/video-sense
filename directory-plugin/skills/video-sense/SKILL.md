@@ -51,6 +51,8 @@ python <ROOT>/scripts/run.py show "<output folder>" 12:30          # one large p
 python <ROOT>/scripts/run.py show "<output folder>" 12:00-12:30    # contact sheet with time stamps
 ```
 
+If on-screen text there is missing or was read coarsely, add `--text` to read the text of exactly that place again from the video (needs RapidOCR).
+
 It takes the pictures from the original video (the file must still be there, `--video <file>` if it moved) and prints what was measured there: cuts, camera, motion, sound, music, the words spoken, on-screen text. Open the printed `IMAGE:` file. `--bilder N` sets the number of pictures, `--breite N` their width (for small text). Find the time first (report, or grep in `timeline.tsv` after `run.py timeline <output folder>`), then look.
 
 **Many videos** (compare, find what they share, collect ideas): `python <ROOT>/scripts/run.py batch <folder>`, then read the `uebersicht.md` it names (one row per video) and look at `uebersicht.jpg` (one tile per video, same numbers). Do this before any single report; open a video's head, `sammelbild.jpg` or `show` only for what these two cannot answer.

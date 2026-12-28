@@ -89,6 +89,7 @@ jobs:
           python tests/test_kapitel.py
           python tests/test_zeitliste.py
           python tests/test_zeige.py
+          python tests/test_zeige_text.py
           python tests/test_uebersicht.py
           python tests/test_show_followups.py
           python ab/tests/test_geschmack.py

@@ -138,7 +138,7 @@ A second run on the same video (same file content or same link) with the same me
 
 Hidden shapes on their own: `python bewegungsbild.py <video> <folder> [--ausschnitt x,y,w,h] [--von s] [--bis s] [--verlauf]`
 
-**Look at one place again:** `python scripts/run.py show <output folder> 12:00-12:30` takes pictures from the original video and writes a contact sheet with time stamps (at most 1.2 megapixels) into `<output folder>/zeige/`, and prints what was measured in that range: cuts, camera, motion, sound, music, spoken words and on-screen text. A single time (`show <output folder> 1:23`) gives one large picture. Options: `--breite N` (width of a picture), `--bilder N`, `--video <file>` if the video was moved.
+**Look at one place again:** `python scripts/run.py show <output folder> 12:00-12:30` takes pictures from the original video and writes a contact sheet with time stamps (at most 1.2 megapixels) into `<output folder>/zeige/`, and prints what was measured in that range: cuts, camera, motion, sound, music, spoken words and on-screen text. A single time (`show <output folder> 1:23`) gives one large picture. Options: `--breite N` (width of a picture), `--bilder N`, `--video <file>` if the video was moved. `--text` reads the on-screen text of exactly that place again from the video (needs RapidOCR).
 
 **Many videos:** `python scripts/run.py batch <folder>` ends with `uebersicht.md` (one row per video: length, cuts per minute, tempo, key, speech, on-screen text, mood and colours, what stands out) and `uebersicht.jpg` (one tile per video) in `<output base>/uebersicht-<folder name>-<id>/`, so an AI can compare them from two files.
 
