@@ -25,6 +25,10 @@ HZ = 10                  # Abtastrate der Kurven
 KLEIN = 128              # lange Seite der Analysebilder
 MITTEL = 320             # lange Seite der Bilder fuer die Ausgabe
 MIN_SCHNITT_ABSTAND = 0.15
+FLASH_MAX_BROKEN = 0.22     # up to this share of changed 8x8 blocks, only the light changed
+FLASH_MAX_S = 0.25          # a full flash returns to the previous picture within this time
+CAMERA_MIN_MATCH = 0.92     # correlation at which a shift or zoom explains a change during motion
+JUMP_MIN_CELLS = 6          # of 4x4 image cells that must change for a jump cut
 AUSGABE_MAX = 2000       # lange Seite der Streifen-/Uebergangsbilder
 # Camera model (rates per second; lengths as fraction of the long side)
 SCHWENK_SCHWELLE = 0.06
@@ -68,7 +72,7 @@ def sonde(video):
     try:
         p = subprocess.run(
             ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", video],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         j = json.loads(p.stdout or "{}")
         for s in j.get("streams", []):
             if s.get("codec_type") == "video" and info["fps"] is None:
@@ -143,6 +147,53 @@ def _foreground_replaced(before, after):
     return np.count_nonzero(old_fg & ~match) > 0.6 * np.count_nonzero(old_fg)
 
 
+def _structure_change(a, b):
+    """Compare gray frames block by block, ignoring brightness and contrast.
+
+    Returns (share of textured 8x8 blocks that no longer match, share of blocks with texture).
+    """
+    h, w = a.shape[0] // 8 * 8, a.shape[1] // 8 * 8
+    x, y = (f[:h, :w].reshape(h // 8, 8, w // 8, 8).swapaxes(1, 2).reshape(-1, 64).astype(np.float32)
+            for f in (a, b))
+    x -= x.mean(axis=1, keepdims=True)
+    y -= y.mean(axis=1, keepdims=True)
+    sx, sy = np.sqrt((x * x).mean(axis=1)), np.sqrt((y * y).mean(axis=1))
+    textured = np.maximum(sx, sy) > 6.0
+    if not textured.any():
+        return 0.0, 0.0
+    corr = (x * y).mean(axis=1)[textured] / (sx[textured] * sy[textured] + 9.0)
+    return float((corr < 0.5).mean()), float(textured.mean())
+
+
+def _same_picture(a, b):
+    """The layout survives from a to b; only light changed. False if too flat to tell."""
+    broken, textured = _structure_change(a, b)
+    return textured >= 0.15 and broken < FLASH_MAX_BROKEN
+
+
+def _camera_match(a, b):
+    """Best correlation of the middle of one gray frame inside the other, over shifts and zoom steps."""
+    h, w = a.shape
+    ch, cw = int(h * 0.35), int(w * 0.35)
+    best = 0.0
+    for x, y in ((a, b), (b, a)):
+        middle = y[(h - ch) // 2:(h - ch) // 2 + ch, (w - cw) // 2:(w - cw) // 2 + cw]
+        for scale in (0.8, 0.87, 0.93, 1.0, 1.07, 1.15, 1.25):
+            t = cv2.resize(middle, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            if t.std() >= 4.0:
+                best = max(best, float(cv2.matchTemplate(x, t, cv2.TM_CCOEFF_NORMED).max()))
+    return best
+
+
+def _changes_spread(before, after):
+    """True if the change is spread over the picture, not one graphic popping up."""
+    changed = cv2.absdiff(before, after).max(axis=2) > 24
+    h, w = changed.shape
+    cells = sum(changed[y * h // 4:(y + 1) * h // 4, x * w // 4:(x + 1) * w // 4].mean() > 0.1
+                for y in range(4) for x in range(4))
+    return cells >= JUMP_MIN_CELLS
+
+
 def erkenne_schnitte(klein, fps):
     """Gibt (Schnitt-Bildindizes, d) zurueck; Index = erstes Bild der neuen Szene."""
     n = len(klein)
@@ -161,6 +212,11 @@ def erkenne_schnitte(klein, fps):
             d[i] = np.abs(klein[i].astype(np.int16) - klein[i - 1].astype(np.int16)).mean()
             hd[i] = 0.5 * np.abs(hist - hist_alt).sum() / 3.0
         hist_alt = hist
+    def grau(i):
+        return cv2.cvtColor(klein[i], cv2.COLOR_BGR2GRAY)
+
+    blitz_len = max(1, int(round(FLASH_MAX_S * fps)))
+    blitze = []
     kand = []
     for i in range(1, n):
         lo, hi = max(1, i - 8), min(n, i + 9)
@@ -171,8 +227,28 @@ def erkenne_schnitte(klein, fps):
         # smaller jump only when the histogram changes AND it stands out
         # more strongly from the surrounding motion.
         foreground = hd[i] >= 0.06 and d[i] >= max(6.0, 3.5 * ref + 2.0)
-        if normal or (foreground and _foreground_replaced(klein[i - 1], klein[i])):
-            kand.append(i)
+        # Jump cut: same background, the person is suddenly elsewhere. Only a
+        # single spike in an otherwise calm shot counts.
+        nachbarn = float(np.concatenate([d[max(1, i - 3):i], d[i + 1:i + 4]]).max(initial=0.0))
+        jump = d[i] >= max(12.0, 3.0 * ref + 4.0, 3.5 * nachbarn)
+        if not (normal or (foreground and _foreground_replaced(klein[i - 1], klein[i]))
+                or (jump and _changes_spread(klein[i - 1], klein[i]))):
+            continue
+        a, b = grau(i - 1), grau(i)
+        # Light flicker: the same picture, only brighter or darker.
+        if _same_picture(a, b):
+            continue
+        # A full flash hides the picture; within a few frames it is back.
+        if abs(float(b.mean()) - float(a.mean())) > 40.0:
+            zurueck = next((k for k in range(i + 1, min(n, i + 1 + blitz_len)) if _same_picture(a, grau(k))), None)
+            if zurueck is not None:
+                blitze.append((i, zurueck))
+                continue
+        # Whip pan or fast zoom: motion goes on around it and explains the change.
+        if nachbarn >= 0.7 * d[i] and _camera_match(a, b) >= CAMERA_MIN_MATCH:
+            continue
+        kand.append(i)
+    kand = [i for i in kand if not any(start < i <= end for start, end in blitze)]
     kand.sort(key=lambda i: -d[i])
     abstand = int(math.ceil(MIN_SCHNITT_ABSTAND * fps))
     gewaehlt = []
@@ -611,7 +687,7 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
             try:
                 import musik as musik_modul
                 musik_feld, musik_hinweis = musik_modul.analysiere(
-                    wav, schnitte, bewegung, HZ, dauer, sprache_liste if sprache else None)
+                    wav, schnitte, bewegung, HZ, dauer, [s for s in sprache_liste if not s.get("gesungen")] if sprache else None)
             except Exception as e:
                 print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
                 musik_feld, musik_hinweis = None, "Musikanalyse fehlgeschlagen"
@@ -661,6 +737,56 @@ def verlauf_satz(w):
 _WHISPER = {}
 
 
+# Second pass without voice filter: VAD drops sung voices, but without it Whisper invents text on music
+# and noise. Limits measured on 45 test tracks: phantom sentences had avg_logprob -0.8 to -2.6,
+# real lyrics -0.3 to -0.75.
+SUNG_BELOW_WORDS = 3      # first pass found fewer words than this: try again
+SUNG_MIN_WORDS = 4        # fewer surviving words: report nothing
+SUNG_MIN_LOGPROB = -0.8
+SUNG_MIN_WORD_PROB = 0.5
+SUNG_MAX_COMPRESSION = 2.2
+SUNG_MAX_NO_SPEECH = 0.85
+SUNG_TEMPERATURES = 0.0   # no retries: retried windows only produced invented text and cost up to a minute
+PHANTOMS = ("thank you for watching", "thanks for watching", "please subscribe", "like and subscribe",
+            "subscribe to my channel", "see you in the next video", "see you next time", "subtitles by",
+            "amara.org", "untertitel", "vielen dank f\u00fcrs zuschauen", "\uad6c\ub3c5", "\u3054\u8996\u8074", "\u8bf7\u8ba2\u9605")
+
+
+def plausible_lyrics(segments):
+    """Keep the segments of the unfiltered pass that are unlikely to be hallucinated; [] if too little is left."""
+    keep = []
+    for sg in segments:
+        text = sg.text.strip()
+        words = [w for w in (sg.words or []) if (w.word or "").strip()]
+        if not words or any(p in text.lower() for p in PHANTOMS):
+            continue
+        if (sg.avg_logprob < SUNG_MIN_LOGPROB or sg.compression_ratio > SUNG_MAX_COMPRESSION
+                or sg.no_speech_prob > SUNG_MAX_NO_SPEECH
+                or sum(w.probability for w in words) / len(words) < SUNG_MIN_WORD_PROB):
+            continue
+        keep.append(sg)
+    tokens = [t for sg in keep for t in (w.word.strip(" .,!?").lower() for w in sg.words) if t]
+    # one or two words over and over is a decoding loop, not a chorus
+    if len(tokens) < SUNG_MIN_WORDS or len(set(tokens)) < max(3, 0.2 * len(tokens)):
+        return []
+    return keep
+
+
+def _segment_lists(segments, sung=False):
+    liste, woerter = [], []
+    for sg in segments:
+        t = sg.text.strip()
+        if t:
+            liste.append({"start": r(sg.start, 2), "ende": r(sg.end, 2), "text": t})
+            if sung:
+                liste[-1]["gesungen"] = True
+            for w in (sg.words or []):
+                wt = (w.word or "").strip()
+                if wt:
+                    woerter.append({"start": r(w.start, 2), "ende": r(w.end, 2), "wort": wt})
+    return liste, woerter
+
+
 def erkenne_sprache_woerter(wav, mit_fehler=False):
     """Gibt Segmente, Sprache und Wortzeiten zurück, optional mit Fehlergrund."""
     try:
@@ -668,15 +794,13 @@ def erkenne_sprache_woerter(wav, mit_fehler=False):
         if "m" not in _WHISPER:
             _WHISPER["m"] = WhisperModel("small", device="cpu", compute_type="int8")
         segs, info = _WHISPER["m"].transcribe(wav, vad_filter=True, beam_size=1, word_timestamps=True)
-        liste, woerter = [], []
-        for sg in segs:
-            t = sg.text.strip()
-            if t:
-                liste.append({"start": r(sg.start, 2), "ende": r(sg.end, 2), "text": t})
-                for w in (sg.words or []):
-                    wt = (w.word or "").strip()
-                    if wt:
-                        woerter.append({"start": r(w.start, 2), "ende": r(w.end, 2), "wort": wt})
+        liste, woerter = _segment_lists(segs)
+        if len(woerter) < SUNG_BELOW_WORDS:
+            segs2, info2 = _WHISPER["m"].transcribe(wav, vad_filter=False, beam_size=5, word_timestamps=True,
+                                                temperature=SUNG_TEMPERATURES)
+            sung = plausible_lyrics(segs2)
+            if sung:
+                (liste, woerter), info = _segment_lists(sung, sung=True), info2
         ergebnis = (liste, (info.language if liste else None), woerter)
         return (*ergebnis, None) if mit_fehler else ergebnis
     except Exception as e:

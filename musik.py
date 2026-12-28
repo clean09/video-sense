@@ -44,6 +44,13 @@ OHNE_AKKORD = 0.90          # ... almost no recognisable chord: noise or sound e
 TON_KORR = 0.50             # key is solid: correlation >= 0.5 ...
 TON_ABSTAND = 0.10          # ... and margin to the second-best key >= 0.10 ...
 
+# Held tones: a spectral peak that stays on one frequency. Speech pitch glides, so this finds a quiet
+# music bed under a voice. Measured: clean speech and noise 0 %, chords 20 dB under speech 93 %,
+# 30 dB under only 5 % (too quiet to be found).
+HALTE_S = 1.5               # a peak must stay this long (one frame may be missing)
+HALTE_DB = 12.0             # and stand out this far from the spectrum around it
+HALTE_ANTEIL = 0.20         # share of the duration from which held tones are reported as present
+
 # Thresholds of the verdict "cuts at section boundaries" (as in tonbild.py: distance to chance in share points)
 GRENZ_ANTEIL = 0.30         # at least 30 % of the cuts at a boundary (and at least 2 hits)
 GRENZ_D = 0.25              # and at least 25 points above chance
@@ -81,6 +88,38 @@ def _stumm(wav):
     return y.size == 0 or float(np.max(np.abs(y))) < STUMM_SCHWELLE, y.shape[0] / float(_sr)
 
 
+def gehaltene_toene(y, sr):
+    """{"anteil": share of the time with at least one held tone, "ab_s": first such moment or None}."""
+    import librosa
+    from scipy.ndimage import maximum_filter1d, median_filter
+    n, hop = 8192 * sr // 22050, 2048 * sr // 22050
+    a = 20 * np.log10(np.abs(librosa.stft(y, n_fft=n, hop_length=hop))[int(50 * n / sr):int(4000 * n / sr)] + 1e-6)
+    laenge = int(round(HALTE_S * sr / hop))
+    if a.shape[1] < laenge:
+        return {"anteil": 0.0, "ab_s": None}
+    spitze = ((a == maximum_filter1d(a, 7, axis=0)) & (a - median_filter(a, size=(61, 1)) > HALTE_DB)
+              & (a > a.max() - 60))
+    breit = maximum_filter1d(spitze.astype(np.uint8), 3, axis=0)        # the tone may move by one bin
+    c = np.cumsum(np.pad(breit, ((0, 0), (1, 0))), axis=1, dtype=np.int32)
+    lauf = (c[:, laenge:] - c[:, :-laenge]) >= laenge - 1
+    halt = np.zeros(spitze.shape, bool)
+    for k in range(laenge):
+        halt[:, k:k + lauf.shape[1]] |= lauf
+    da = (halt & spitze).any(axis=0)
+    return {"anteil": _r(da.mean()), "ab_s": _r(np.argmax(da) * hop / sr, 1) if da.any() else None}
+
+
+def _halte_zeile(musik):
+    h = musik.get("gehaltene_toene")
+    if not h:
+        return []
+    if h["anteil"] >= HALTE_ANTEIL:
+        return ["- Held tones: **yes**, %d %% of the time, first at %s. Sustained notes, so very likely a music bed, also under "
+                "any voice (a steady hum or whine would look the same)" % (round(100 * h["anteil"]), _zeit(h["ab_s"]))]
+    return ["- Held tones: hardly any (%d %% of the time). This does not rule out a very quiet or purely percussive "
+            "music bed" % round(100 * h["anteil"])]
+
+
 def messe(wav, sprache=None):
     """Returns (musik, note). musik = compact dict or None. Never raises.
     sprache: list of {start, ende, text} from the transcript (or None / empty)."""
@@ -98,6 +137,9 @@ def messe(wav, sprache=None):
         b = se.build_report(pa.extract_features(Path(wav), cfg), cfg)
         musik = _kompakt(b, min(dauer, MAX_DAUER_S), sprache)
         musik["ton_dauer_s"] = _r(dauer, 1)
+        import soundfile as sf
+        y, sr = sf.read(wav, dtype="float32", always_2d=True, frames=int(MAX_DAUER_S * sf.info(wav).samplerate))
+        musik["gehaltene_toene"] = gehaltene_toene(y.mean(axis=1), sr)
         return musik, None
     except Exception as e:  # never abort the analysis
         print("Warning: music analysis failed: %s" % e, file=sys.stderr)
@@ -359,6 +401,7 @@ def bericht_zeilen(musik, hinweis=None):
     z = []
     ab = musik["abschnitte"]
     z.append("- Music analysis (hoerbild): %s BPM, pulse clarity %s (0 = no pulse, 1 = clear)" % (musik.get("tempo_bpm"), musik.get("pulsklarheit")))
+    z += _halte_zeile(musik)
     if (musik.get("ton_dauer_s") or 0) > MAX_DAUER_S:
         z.append("- Only the first 5 minutes of the music were analysed (audio track %s s)." % musik["ton_dauer_s"])
     if not musik["zuverlaessig"]:

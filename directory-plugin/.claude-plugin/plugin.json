@@ -1,0 +1,24 @@
+{
+  "name": "video-sense",
+  "version": "0.1.0",
+  "description": "Lets Claude understand a video as a whole. Guides Claude through the reports of the free video-sense tool (cuts, motion, beat, speech, on-screen text, hidden shapes), which you install separately.",
+  "author": {
+    "name": "clean09",
+    "url": "https://github.com/clean09"
+  },
+  "homepage": "https://github.com/clean09/video-sense",
+  "repository": "https://github.com/clean09/video-sense",
+  "license": "MIT",
+  "keywords": [
+    "video",
+    "analysis",
+    "skill",
+    "motion",
+    "editing",
+    "ffmpeg"
+  ],
+  "displayName": "video-sense",
+  "documentationUrl": "https://github.com/clean09/video-sense/blob/main/docs/HOW-IT-WORKS.md",
+  "privacyPolicyUrl": "https://github.com/clean09/video-sense#privacy-what-it-runs-downloads-and-sends",
+  "supportUrl": "https://github.com/clean09/video-sense/issues"
+}

@@ -1011,7 +1011,8 @@ def kurzfassung_zeilen(anker, motion, ordner, text=None):
             zeile = "- Speech: recognition failed"
         else:
             worte = len(ton.get("woerter") or []) or sum(len(s["text"].split()) for s in ton.get("sprache") or [])
-            zeile = (f"- Speech: yes, language {ton.get('sprache_sprache') or '?'}, about {worte} words"
+            gesungen = any(s.get("gesungen") for s in ton.get("sprache") or [])
+            zeile = (f"- Speech: {'sung (lyrics, uncertain)' if gesungen else 'yes'}, language {ton.get('sprache_sprache') or '?'}, about {worte} words"
                      if worte else "- Speech: none detected")
         subs = [s for s, _ in untertitel_dateien(ordner)]
         if subs:
@@ -1070,7 +1071,8 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
                 z.append(f"- Sprache: Erkennung nicht moeglich ({ton['sprache_fehler']})")
             else:
                 zitat = _schriftzug(gesagt, 2000) + (" (gekuerzt, ganz in anker.json)" if len(gesagt) > 2000 else "")
-                z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}): {zitat}" if gesagt else "- Sprache: keine erkannt")
+                art = ", sung (lyrics, uncertain)" if any(s.get("gesungen") for s in ton.get("sprache", [])) else ""
+                z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}{art}): {zitat}" if gesagt else "- Sprache: keine erkannt")
     else:
         z.append("- Ton: keiner")
     z += text_mit_zeiten(ton)

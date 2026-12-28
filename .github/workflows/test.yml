@@ -45,13 +45,16 @@ jobs:
           python tests/test_bewegungsbild_cli.py
           python tests/test_klang_tonbild.py
           python tests/test_anker.py
+          python tests/test_anker_sonde.py
           python tests/test_kamera.py
+          python tests/test_schnitte.py
           python tests/test_verlauf.py
           python tests/test_bericht_beat.py
           python tests/test_bericht_stimmig.py
           python tests/test_speech_status.py
           python tests/test_erleben_cli.py
           python tests/test_guide.py
+          python scripts/make_directory_plugin.py --check
           python tests/test_batch.py
           python tests/test_erleben_helfer.py
           python tests/test_kurzfassung.py
@@ -65,6 +68,7 @@ jobs:
           python tests/test_strom.py
           python tests/test_hoer.py
           python tests/test_musik.py
+          python tests/test_gesang.py
           python tests/test_zeit.py
           python tests/test_aufraeumen.py
           python tests/test_export.py

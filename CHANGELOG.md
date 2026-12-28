@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Singing that the voice filter removes is transcribed in a second pass and marked "sung (lyrics, uncertain)".
+- "Held tones" line in the music section: sustained notes reveal a quiet music bed under speech.
+- README section on what video-sense runs, downloads, sends and stores, example prompts, a security policy and a plugin icon.
 - "At a glance" on top of the report: the measured key facts, a hidden-shape hint and where to look first.
 - "For the AI reading this": what the report is and what the reading model has to do itself; `run.py guide` and `AGENTS.md` for agents.
 - A second run on the same video with the same options reuses the measurement (`cache.json`); `--fresh` measures again.
@@ -36,6 +39,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - On-screen text: small print of videos larger than 960 px (such as a column of lyrics) is read in full-resolution tiles.
 - `run.py` finds the `.venv` of the main checkout from a git worktree, and the error names `VIDEO_SENSE_VENV`.
 - The full hidden-shape checks are spread over the video instead of taking the first three hits.
+- Cut detection: jump cuts in front of the same background are found; light flashes, whip pans and fast zooms are no longer counted as cuts.
 - Cuts and motion: hard cuts on a shared dark background are found (#10, limeefun); foreground motion no longer leaks into the camera zoom estimate (#12, GodBoii); videos without cuts are reported as calm with their actual cuts (#65, shi1720).
 - Music and sound: no beat percentage without cuts (#39, Saikushal185); cuts and motion beyond the analysed sound are ignored (#40, Vuap12; #84, ReeceHarding); speech recognition failures are no longer reported as silence (#56, bferanmi806-sketch); `av` pinned for faster-whisper (#93, saaranshgarg1).
 - Files and downloads: clear errors for unreadable videos and failed downloads (#31, sabizzy) and for missing FFmpeg tools (#29, GodBoii); Unicode names and paths (#45, bferanmi806-sketch; #82, Yheo-Nr1); videos with the same file name stay apart (#45, bferanmi806-sketch); `quelle.json` is only used for its own video (#81, ReeceHarding).
