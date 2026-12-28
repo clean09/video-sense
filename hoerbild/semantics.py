@@ -443,7 +443,7 @@ class _Messungen:
         self.a_level_db = _db(self.band_a.sum(axis=0))  # relative, for perception
 
         # Harmonic vs. percussive
-        H, P = librosa.decompose.hpss(stft, margin=1.0)
+        H, P = pa.hpss(stft)
         Hp, Pp = np.abs(H) ** 2, np.abs(P) ** 2
         self.e_harm = Hp.sum(axis=0)
         self.e_perc = Pp.sum(axis=0)
@@ -453,6 +453,8 @@ class _Messungen:
         self.vb_h, self.vb_p = Hp[vb].sum(axis=0), Pp[vb].sum(axis=0)
         self.e_300_1k = S[(freqs >= 300) & (freqs < 1000)].sum(axis=0)
         self.e_2k_4k = S[(freqs >= 2000) & (freqs < 4000)].sum(axis=0)
+
+        self.pyin_resolution = cfg.pyin_resolution
 
         # Rhythm
         self.onset_env = feats.onset_env

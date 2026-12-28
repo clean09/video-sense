@@ -15,6 +15,7 @@ Only what was measured is reported. Without distance to chance the verdict is "n
 The verdicts and turning-point types stored in the result stay German (schema 2 will rename them); VERDICTS and
 TYPES translate them for the report.
 """
+import os
 import sys
 
 import numpy as np
@@ -22,7 +23,10 @@ import numpy as np
 from erleben import zeit as _zeit
 
 # ---------------------------------------------------------------- Constants
-MAX_DAUER_S = 300           # longer audio tracks: only the first 5 minutes (runtime)
+FENSTER_S = 300.0           # longer audio tracks are measured in windows of this length ...
+FENSTER_MAX_S = 360.0       # ... a track up to this long is one window, a shorter rest joins the last one
+MAX_ARBEITER = 2            # windows measured in parallel (each needs about 0.9 GB)
+PYIN_AUFLOESUNG = 0.25      # pitch grid for the voice range, semitones (0.1 costs about 8x the time)
 MIN_DAUER_S = 5.0           # shorter: no music analysis
 STUMM_SCHWELLE = 0.003      # largest absolute sample below this: practically no sound (as in tonbild.py)
 KURZ_S = 30.0               # below this duration key/chords are especially uncertain
@@ -82,22 +86,27 @@ def _r(x, n=2):
 
 
 # ---------------------------------------------------------------- Measure
-def _stumm(wav):
+def _lies(wav, von=None, bis=None):
+    """(samples of the part, their rate, True if practically silent)."""
     import soundfile as sf
-    y, _sr = sf.read(wav, dtype="float32", always_2d=True)
-    return y.size == 0 or float(np.max(np.abs(y))) < STUMM_SCHWELLE, y.shape[0] / float(_sr)
+    info = sf.info(wav)
+    a = int(round((von or 0.0) * info.samplerate))
+    e = info.frames if bis is None else min(info.frames, int(round(bis * info.samplerate)))
+    y, sr = sf.read(wav, dtype="float32", always_2d=True, start=a, frames=max(0, e - a))
+    return y, sr, y.size == 0 or float(np.max(np.abs(y))) < STUMM_SCHWELLE
 
 
 def gehaltene_toene(y, sr):
     """{"anteil": share of the time with at least one held tone, "ab_s": first such moment or None}."""
     import librosa
-    from scipy.ndimage import maximum_filter1d, median_filter
+    from scipy.ndimage import maximum_filter1d
+    from hoerbild.psychoacoustics import median_lines
     n, hop = 8192 * sr // 22050, 2048 * sr // 22050
     a = 20 * np.log10(np.abs(librosa.stft(y, n_fft=n, hop_length=hop))[int(50 * n / sr):int(4000 * n / sr)] + 1e-6)
     laenge = int(round(HALTE_S * sr / hop))
     if a.shape[1] < laenge:
         return {"anteil": 0.0, "ab_s": None}
-    spitze = ((a == maximum_filter1d(a, 7, axis=0)) & (a - median_filter(a, size=(61, 1)) > HALTE_DB)
+    spitze = ((a == maximum_filter1d(a, 7, axis=0)) & (a - median_lines(a, 61, 0) > HALTE_DB)
               & (a > a.max() - 60))
     breit = maximum_filter1d(spitze.astype(np.uint8), 3, axis=0)        # the tone may move by one bin
     c = np.cumsum(np.pad(breit, ((0, 0), (1, 0))), axis=1, dtype=np.int32)
@@ -120,30 +129,183 @@ def _halte_zeile(musik):
             "music bed" % round(100 * h["anteil"])]
 
 
-def messe(wav, sprache=None):
+def fenster(dauer, laenge=FENSTER_S):
+    """[(start, end), ...] in seconds that cover the whole track."""
+    grenzen = [0.0]
+    while dauer - grenzen[-1] > laenge * FENSTER_MAX_S / FENSTER_S:
+        grenzen.append(grenzen[-1] + laenge)
+    return list(zip(grenzen, grenzen[1:] + [float(dauer)]))
+
+
+def messe(wav, sprache=None, von=None, bis=None, schnell=True):
     """Returns (musik, note). musik = compact dict or None. Never raises.
-    sprache: list of {start, ende, text} from the transcript (or None / empty)."""
+    sprache: list of {start, ende, text} from the transcript (or None / empty).
+    von/bis: measure only this part, times in the result count from von. Without them the whole track is
+    measured, a long one window by window. schnell: coarse pitch grid for the voice range."""
     from pathlib import Path
     try:
         if not wav:
             return None, "no audio"
-        stumm, dauer = _stumm(wav)
+        import soundfile as sf
+        if von is None and bis is None:
+            teile = fenster(sf.info(wav).duration)
+            if len(teile) > 1:
+                return messe_fenster(wav, teile, sprache, schnell)
+        y, sr, stumm = _lies(wav, von, bis)
+        dauer = len(y) / float(sr)
         if stumm:
             return None, "audio track practically silent"
         if dauer < MIN_DAUER_S:
             return None, "audio too short (under %.0f s)" % MIN_DAUER_S
         from hoerbild import psychoacoustics as pa, semantics as se
-        cfg = pa.FeatureConfig(max_duration=float(MAX_DAUER_S))
+        cfg = pa.FeatureConfig(offset=round((von or 0.0) * sr) / float(sr), max_duration=dauer,
+                               pyin_resolution=PYIN_AUFLOESUNG if schnell else 0.1)
         b = se.build_report(pa.extract_features(Path(wav), cfg), cfg)
-        musik = _kompakt(b, min(dauer, MAX_DAUER_S), sprache)
-        musik["ton_dauer_s"] = _r(dauer, 1)
-        import soundfile as sf
-        y, sr = sf.read(wav, dtype="float32", always_2d=True, frames=int(MAX_DAUER_S * sf.info(wav).samplerate))
+        musik = _kompakt(b, dauer, sprache)
+        musik["ton_dauer_s"] = _r(sf.info(wav).duration, 1)
         musik["gehaltene_toene"] = gehaltene_toene(y.mean(axis=1), sr)
         return musik, None
     except Exception as e:  # never abort the analysis
         print("Warning: music analysis failed: %s" % e, file=sys.stderr)
         return None, "music analysis failed (%s)" % type(e).__name__
+
+
+def _messe_auftrag(a):
+    return messe(a[0], a[1], a[2], a[3], a[4])
+
+
+def messe_fenster(wav, teile, sprache=None, schnell=True, arbeiter=None):
+    """Measures every window (start, end) on its own and joins them. Returns (musik, note) like messe();
+    musik["fenster"] keeps one short entry per window."""
+    auftraege = [(wav, [dict(x, start=max(0.0, x["start"] - a), ende=min(e, x["ende"]) - a)
+                        for x in sprache or [] if x["ende"] > a and x["start"] < e], a, e, schnell)
+                 for a, e in teile]
+    if arbeiter is None:
+        arbeiter = max(1, min(MAX_ARBEITER, (os.cpu_count() or 2) // 2))
+    arbeiter = min(arbeiter, len(auftraege))
+    ergebnisse = None
+    if arbeiter > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        try:
+            with ProcessPoolExecutor(arbeiter) as pool:
+                ergebnisse = list(pool.map(_messe_auftrag, auftraege))
+        except Exception as e:  # no subprocesses here: one window after the other
+            print("Warning: parallel music analysis not possible (%s)" % e, file=sys.stderr)
+    if ergebnisse is None:
+        ergebnisse = [_messe_auftrag(a) for a in auftraege]
+    fehler = [h for m, h in ergebnisse if m is None and str(h).startswith("music analysis failed")]
+    if fehler:          # a gap would otherwise look like a complete result and be cached
+        return None, fehler[0]
+    return zusammen([(a, e, m) for (a, e), (m, _h) in zip(teile, ergebnisse)])
+
+
+def zusammen(teile):
+    """Joins [(start, end, musik or None), ...] into one dict of the same form as a single window."""
+    gesamt = teile[-1][1]
+    da = [(a, e, m) for a, e, m in teile if m]
+    if not da:
+        return None, "audio track practically silent"
+    gut = [t for t in da if t[2]["zuverlaessig"]]
+    dauer_gut = sum(e - a for a, e, _m in gut)
+    zuverlaessig = dauer_gut >= 0.5 * sum(e - a for a, e, _m in da)
+    basis = gut if zuverlaessig else da
+
+    def gewichtet(liste, wert):
+        paare = [(wert(m), e - a) for a, e, m in liste if wert(m) is not None]
+        return sum(v * g for v, g in paare) / sum(g for _v, g in paare) if paare else None
+
+    def haeufigste(liste, wert):
+        summe = {}
+        for a, e, m in liste:
+            if wert(m) is not None:
+                summe[wert(m)] = summe.get(wert(m), 0.0) + e - a
+        return max(summe, key=summe.get) if summe else None
+
+    abschnitte, ereignisse, kurve, eintraege = [], [], [], []
+    for k, (a, e, m) in enumerate(teile):
+        aufl = float(m["energie"]["aufloesung_s"] or 1.0) if m else 1.0
+        n = int(round(e / aufl)) - int(round(a / aufl))
+        werte = list(m["energie"]["lautheit_dbfs"]) if m else []
+        kurve += (werte + [werte[-1] if werte else -90.0] * n)[:n]     # keeps later windows at their time
+        eintraege.append({"start": _r(a), "ende": _r(e), "tempo_bpm": m and m["tempo_bpm"],
+                          "tonart": m and m["tonart"]["name"], "zuverlaessig": bool(m and m["zuverlaessig"]),
+                          "gesang_anteil": m and m["gesang"] and m["gesang"]["anteil"],
+                          "pulsklarheit": m and m["pulsklarheit"],
+                          "gehaltene_anteil": m and m["gehaltene_toene"]["anteil"]})
+        if not m or (zuverlaessig and not m["zuverlaessig"]):
+            continue
+        for ab in m["abschnitte"]:
+            abschnitte.append(dict(ab, nr=len(abschnitte) + 1, start=_r(ab["start"] + a), ende=_r(ab["ende"] + a),
+                                   label="%s%d" % (ab["label"], k + 1) if ab.get("label") else None))
+        ereignisse += [dict(x, zeit_s=None if x["zeit_s"] is None else _r(x["zeit_s"] + a)) for x in m["ereignisse"]]
+
+    hoehe = None
+    pegel = [x["pegel_db"] for x in abschnitte if x["pegel_db"] is not None]
+    spanne = max(pegel) - min(pegel) if len(pegel) >= 2 else 0.0
+    if len(abschnitte) >= 2 and pegel:
+        x = max(abschnitte, key=lambda x: -999 if x["pegel_db"] is None else x["pegel_db"])
+        hoehe = {"abschnitt": x["nr"], "start": x["start"], "ende": x["ende"], "pegel_db": x["pegel_db"],
+                 "spanne_db": _r(spanne, 1), "aussagekraeftig": bool(spanne >= MIN_SPANNE_DB),
+                 "hinweis": None if spanne >= MIN_SPANNE_DB else
+                 "sections differ by less than %.0f dB: no real peak" % MIN_SPANNE_DB}
+
+    name = haeufigste(basis, lambda m: m["tonart"]["name"])
+    gleich = [t for t in basis if t[2]["tonart"]["name"] == name]
+    anteil = sum(e - a for a, e, _m in gleich) / sum(e - a for a, e, _m in basis)
+    sicher = zuverlaessig and anteil >= 0.5 and all(m["tonart"]["sicher"] for _a, _e, m in gleich)
+    hinweise = []
+    if anteil < 1.0:
+        hinweise.append("key of %d %% of the measured time, other parts differ" % round(100 * anteil))
+    if not sicher:
+        hinweise.append("see the single windows")
+    korr = gewichtet(gleich, lambda m: m["tonart"]["korrelation"])
+    tonart = {"name": name, "korrelation": _r(korr), "abstand_zur_zweiten": None, "sicher": bool(sicher),
+              "sicherheit": gleich[0][2]["tonart"]["sicherheit"] if gleich else None,
+              "hinweis": "; ".join(hinweise) or None}
+
+    stimmungen = haeufigste(basis, lambda m: m["stimmung"]["stimmung"])
+    stimmung = next((m["stimmung"] for _a, _e, m in basis if m["stimmung"]["stimmung"] == stimmungen), {})
+    stimmen = [t for t in da if t[2]["gesang"]]
+    stimme = None
+    if stimmen:
+        meiste = max(stimmen, key=lambda t: t[2]["gesang"]["anteil"] or 0)[2]["gesang"]
+        summe = sum((m["gesang"]["anteil"] or 0) * (e - a) for a, e, m in stimmen)
+        stimme = dict(meiste, anteil=_r(summe / sum(e - a for a, e, _m in da)))
+    halt = [(a, m["gehaltene_toene"]) for a, _e, m in da]
+    erste = [a + h["ab_s"] for a, h in halt if h["ab_s"] is not None]
+    tempo = None
+    if any(m["tempo_bpm"] for _a, _e, m in basis):
+        werte = sorted((m["tempo_bpm"], e - a) for a, e, m in basis if m["tempo_bpm"])
+        cum = np.cumsum([g for _v, g in werte])
+        tempo = werte[int(np.searchsorted(cum, cum[-1] / 2.0))][0]      # median by duration
+    gruende = {}
+    if not zuverlaessig:            # the same reason with other numbers is listed once
+        for _a, _e, m in da:
+            for g in m["gruende_unzuverlaessig"]:
+                art = "".join(c for c in g if not c.isdigit())
+                gruende.setdefault(art, [g, 0])
+                gruende[art][1] += 1
+    gruende = ["%s (%d of %d windows)" % (g, n, len(da)) for g, n in gruende.values()]
+    return {
+        "dauer_s": _r(gesamt, 1),
+        "zuverlaessig": zuverlaessig,
+        "gruende_unzuverlaessig": gruende,
+        "tempo_bpm": tempo,
+        "pulsklarheit": _r(gewichtet(da, lambda m: m["pulsklarheit"])),
+        "abschnitte": abschnitte,
+        "hoehepunkt": hoehe,
+        "energie": {"aufloesung_s": da[0][2]["energie"]["aufloesung_s"], "lautheit_dbfs": kurve,
+                    "spanne_db": _r(spanne, 1), "verlauf": None},
+        "tonart": tonart,
+        "stimmung": stimmung,
+        "gesang": stimme,
+        "ereignisse": ereignisse,
+        "ton_dauer_s": _r(gesamt, 1),
+        "gehaltene_toene": {"anteil": _r(sum(h["anteil"] * (e - a) for (a, e, _m), (_s, h) in zip(da, halt))
+                                         / sum(e - a for a, e, _m in da)),
+                            "ab_s": _r(min(erste), 1) if erste else None},
+        "fenster": eintraege,
+    }, None
 
 
 def _kompakt(b, dauer, sprache):
@@ -366,6 +528,7 @@ def wendepunkte(musik, schnitte, T):
             continue
         zusammen.append({"zeit_s": _r(t), "typ": typ})
     s = np.asarray(schnitte, float)
+    s = np.sort(s)
     for p in zusammen:
         if len(s):
             i = int(np.argmin(np.abs(s - p["zeit_s"])))
@@ -374,7 +537,11 @@ def wendepunkte(musik, schnitte, T):
         else:
             p["schnitt_s"], p["abstand_s"], p["treffer"] = None, None, False
     raster = np.arange(0.0, T, 0.01)
-    zufall = float((np.abs(raster[:, None] - s[None, :]).min(axis=1) <= tol).mean()) if len(s) and len(raster) else 0.0
+    zufall = 0.0
+    if len(s) and len(raster):
+        i = np.searchsorted(s, raster)
+        abstand = np.minimum(np.abs(raster - s[np.minimum(i, len(s) - 1)]), np.abs(raster - s[np.maximum(i - 1, 0)]))
+        zufall = float((abstand <= tol).mean())
     return {"toleranz_s": _r(tol), "zufall_anteil": _r(zufall, 3), "punkte": zusammen,
             "treffer": int(sum(p["treffer"] for p in zusammen))}
 
@@ -402,8 +569,9 @@ def bericht_zeilen(musik, hinweis=None):
     ab = musik["abschnitte"]
     z.append("- Music analysis (hoerbild): %s BPM, pulse clarity %s (0 = no pulse, 1 = clear)" % (musik.get("tempo_bpm"), musik.get("pulsklarheit")))
     z += _halte_zeile(musik)
-    if (musik.get("ton_dauer_s") or 0) > MAX_DAUER_S:
-        z.append("- Only the first 5 minutes of the music were analysed (audio track %s s)." % musik["ton_dauer_s"])
+    if (musik.get("ton_dauer_s") or 0) > (musik.get("dauer_s") or 0) + 1.0:
+        z.append("- Only the first %d minutes of the music were analysed (audio track %s s)." % (
+            round(musik["dauer_s"] / 60.0), musik["ton_dauer_s"]))
     if not musik["zuverlaessig"]:
         z.append("- **Warning, music unreliable:** " + "; ".join(musik["gruende_unzuverlaessig"])
                  + ". Therefore no statements about sections, peak, key or mood and no comparison with the picture (raw data is in anker.json).")

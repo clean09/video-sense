@@ -574,7 +574,8 @@ def gesangs_kurven(m) -> GesangsKurven:
     y_v = librosa.resample(y_h, orig_sr=sr, target_sr=sr_v)
     hop_v = max(64, int(round(hop * sr_v / sr)))
     f0, _, vprob = librosa.pyin(y_v, fmin=80, fmax=1000, sr=sr_v, frame_length=1024,
-                                hop_length=hop_v, center=True)
+                                hop_length=hop_v, center=True,
+                                resolution=getattr(m, "pyin_resolution", 0.1))
     t_v = librosa.times_like(vprob, sr=sr_v, hop_length=hop_v)
     idx = np.clip(np.searchsorted(t_v, m.times), 0, len(t_v) - 1)
     f0 = f0[idx]

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable, Optional, Tuple
 
 import numpy as np
+from scipy.ndimage import median_filter
 import librosa
 import soundfile as sf
 
@@ -53,6 +54,7 @@ class FeatureConfig:
     a_weighting: bool = True   # A-weighting on/off (for comparison)
     offset: float = 0.0        # start point in seconds
     max_duration: Optional[float] = None  # seconds, None = whole file
+    pyin_resolution: float = 0.1   # pitch grid of pYIN in semitones; coarser is much faster
 
 
 @dataclass
@@ -134,12 +136,57 @@ def mel_spectrogram_db(weighted_power: np.ndarray, sr: int,
 
 
 # --------------------------------------------------------------------------- #
+# HPSS
+# --------------------------------------------------------------------------- #
+def median_lines(a: np.ndarray, size: int, axis: int) -> np.ndarray:
+    """Median filter of a 2-D array along one axis, line by line. Same values as
+    median_filter with a one-line footprint, but scipy's 1-D filter is about 10x faster."""
+    b = np.ascontiguousarray(a if axis == 1 else a.T)
+    out = np.empty_like(b)
+    for i in range(len(b)):
+        median_filter(b[i], size=size, output=out[i], mode="reflect")
+    return out if axis == 1 else out.T
+
+
+def _softmask(x: np.ndarray, ref: np.ndarray, split_zeros: bool) -> np.ndarray:
+    """librosa.util.softmask with power=2 (same values), in a third of the memory. Destroys ref."""
+    z = np.maximum(x, ref)
+    bad = z < np.finfo(z.dtype).tiny
+    z[bad] = 1
+    mask = x / z
+    mask *= mask
+    ref /= z
+    ref *= ref
+    ref += mask
+    ref[bad] = 1
+    mask /= ref
+    mask[bad] = 0.5 if split_zeros else 0.0
+    return mask
+
+
+def hpss(S: np.ndarray, margin: float = 1.0, percussive: bool = True):
+    """librosa.decompose.hpss with its default kernel (31) and power (2). Same values, but faster and with
+    less memory: no separate phase array, and the percussive part only if asked for (else None)."""
+    mag = np.abs(S) if np.iscomplexobj(S) else S
+    harm = median_lines(mag, 31, 1)     # along time
+    perc = median_lines(mag, 31, 0)     # along frequency
+    zeros = margin == 1
+    out_p = None
+    if percussive:
+        out_p = S * _softmask(perc, harm * margin, zeros)
+    perc *= margin
+    mask = _softmask(harm, perc, zeros)
+    del mag, harm, perc
+    return S * mask, out_p
+
+
+# --------------------------------------------------------------------------- #
 # 4. Chroma
 # --------------------------------------------------------------------------- #
 def chromagram(y: np.ndarray, sr: int, cfg: FeatureConfig) -> np.ndarray:
     """12 pitch classes. The harmonic part is separated first (HPSS) so that
     drums do not blur chord recognition."""
-    y_harm = librosa.effects.harmonic(y, margin=3.0)
+    y_harm = librosa.istft(hpss(librosa.stft(y), margin=3.0, percussive=False)[0], dtype=y.dtype, length=len(y))
     try:
         return librosa.feature.chroma_cqt(y=y_harm, sr=sr,
                                           hop_length=cfg.hop_length)

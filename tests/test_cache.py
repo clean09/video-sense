@@ -125,7 +125,7 @@ with tempfile.TemporaryDirectory() as t:
         "hidden shape search": (bewegungsbild, "versteckt", kaputt),
         "music analysis": (musik, "analysiere", kaputt),
         # A real error inside musik.messe: analysiere() swallows it and only reports it in its note.
-        "music analysis ": (musik, "_stumm", kaputt),
+        "music analysis ": (musik, "_lies", kaputt),
         "motion timing": (motion, "analyse", kaputt),
         "on-screen text": (textbild, "textbild", kaputt),
         "listening model": (klang, "gehoert", lambda y, sr: (None, None)),

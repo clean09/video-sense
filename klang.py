@@ -18,6 +18,10 @@ LIZENZ = "Apache-2.0"
 CLAP_SR = 48000
 FENSTER_S = 10.0
 MAX_FENSTER = 4
+PERK_STUECKE = 120     # percussive share: at most this many short pieces ...
+PERK_STUECK_S = 3.0    # ... of this length, spread over the track (HPSS over hours needs gigabytes).
+# Off by at most 0.013 from the whole track on four tracks of 12 to 96 minutes; 6 pieces of 10 s: up to 0.09.
+BLOCK = 4096           # STFT frames worked on at a time
 
 # ---------------------------------------------------------------- Keyword lists (model prompt word -> label)
 GRUPPEN = {
@@ -46,24 +50,52 @@ _MODELL = {}
 
 
 # ---------------------------------------------------------------- Measurements
+def _spektren(y):
+    """The power spectrogram of librosa.stft(y, n_fft=2048, hop_length=512), block by block."""
+    import librosa
+    rand = 1024
+    n = 1 + len(y) // 512
+    for i in range(0, n, BLOCK):
+        von, bis = i * 512 - rand, (min(i + BLOCK, n) - 1) * 512 + rand
+        teil = y[max(0, von):min(len(y), bis)]
+        teil = np.pad(teil, (max(0, -von), max(0, bis - len(y))))      # zeros, as with center=True
+        yield np.abs(librosa.stft(teil, n_fft=2048, hop_length=512, center=False)) ** 2
+
+
+def perkussiv_anteil(y, sr):
+    """Percussive share of the energy (HPSS), from a sample if the track is longer than the sample."""
+    import librosa
+    from hoerbild.psychoacoustics import hpss
+    n = int(PERK_STUECK_S * sr)
+    teile = [y] if len(y) <= PERK_STUECKE * n else [y[s:s + n] for s in
+                                                    np.linspace(0, len(y) - n, PERK_STUECKE).astype(int)]
+    h = p = 0.0
+    for teil in teile:
+        H, P = hpss(np.abs(librosa.stft(teil, n_fft=2048, hop_length=512)) ** 2)
+        h, p = h + float(H.sum()), p + float(P.sum())
+    return p / (h + p + 1e-12)
+
+
 def messwerte(y, sr, ton_ereignisse_zahl=None, dauer=None):
     import librosa
     y = np.asarray(y, np.float32)
     dauer = dauer or len(y) / float(sr)
-    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=512)) ** 2
     freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
-    rms = librosa.feature.rms(S=np.sqrt(S), frame_length=2048)[0]
+    rms, cent, ges, tief = [], [], 0.0, 0.0
+    for S in _spektren(y):
+        mag = np.sqrt(S)
+        rms.append(librosa.feature.rms(S=mag, frame_length=2048)[0])
+        cent.append(librosa.feature.spectral_centroid(S=mag, sr=sr, n_fft=2048)[0])
+        ges += float(S.sum(dtype=np.float64))
+        tief += float(S[freqs < 150.0].sum(dtype=np.float64))
+    rms, cent = np.concatenate(rms), np.concatenate(cent)
     aktiv = rms > 0.1 * float(np.percentile(rms, 95)) if len(rms) else np.zeros(0, bool)
     # brightness: spectral centroid, only over frames with signal
-    cent = librosa.feature.spectral_centroid(S=np.sqrt(S), sr=sr, n_fft=2048)[0]
     c = float(np.median(cent[aktiv])) if aktiv.any() else float(np.median(cent))
     wort = "dark" if c < 1800 else ("medium" if c < 3200 else "bright")
     # bass share: energy below 150 Hz relative to total energy
-    ges = float(S.sum()) + 1e-12
-    bass = float(S[freqs < 150.0].sum()) / ges
-    # percussive share (HPSS)
-    H, P = librosa.decompose.hpss(S)
-    perk = float(P.sum()) / (float(H.sum() + P.sum()) + 1e-12)
+    bass = tief / (ges + 1e-12)
+    perk = perkussiv_anteil(y, sr)
     # dynamics: loud (95 %) vs. quiet (10 %) in dB over active frames
     if aktiv.sum() >= 5:
         db = 20.0 * np.log10(np.maximum(rms[aktiv], 1e-6))
@@ -195,7 +227,7 @@ def gehoert(y, sr):
         import librosa
         import numpy as np
 
-        x = np.asarray(y, dtype=np.float32)
+        x = np.asarray(y, dtype=np.float32)[: int(HOER_MAX_S * sr)]
         if sr != HOER_SR:
             x = librosa.resample(x, orig_sr=sr, target_sr=HOER_SR)
         x = x[: int(HOER_MAX_S * HOER_SR)]
