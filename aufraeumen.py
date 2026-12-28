@@ -31,6 +31,9 @@ EIGENE_ORDNER = {"streifen", "uebergaenge", "spuren", "bewegungsbilder"}
 BEHALTEN |= {"text.json", "text.md", "text_belege"}
 EIGENE_DATEIEN |= {"text.json", "text.md", "text_uebersicht.jpg"}
 EIGENE_ORDNER |= {"text_belege"}
+# Written by zeitliste.py; text, so --images-only keeps them.
+BEHALTEN |= {"timeline.tsv", "timeline_kurz.tsv"}
+EIGENE_DATEIEN |= {"timeline.tsv", "timeline_kurz.tsv"}
 
 
 def groesse(p):

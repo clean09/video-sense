@@ -95,6 +95,16 @@ with tempfile.TemporaryDirectory() as t:
     loesche(p)
     assert rest(p) == sorted(TEXT), "ohne anker.json oder bericht.md kein Ausgabeordner"
 
+# Ergebnisse von zeitliste.py: werden mit geloescht, bei --nur-bilder behalten.
+ZEIT = ["timeline.tsv", "timeline_kurz.tsv"]
+with tempfile.TemporaryDirectory() as t:
+    p = ordner(t, "zeit", ["bericht.md", "anker.json", *ZEIT])
+    loesche(p)
+    assert not p.exists() or rest(p) == [], rest(p)
+    p = ordner(t, "zeit_bilder", ["bericht.md", "anker.json", "zeitachse.png", *ZEIT])
+    loesche(p, nur_bilder=True)
+    assert rest(p) == ["anker.json", "bericht.md", *ZEIT], rest(p)
+
 # Ungueltige Aufrufe duerfen auch alte Ausgaben nicht anfassen.
 with tempfile.TemporaryDirectory() as t:
     aufraeumen.WURZEL = Path(t)
