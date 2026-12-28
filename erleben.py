@@ -21,6 +21,13 @@ from scripts.setup import ffmpeg_problem
 PROJEKT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJEKT))
 
+AUSFUEHRLICH = [False]      # --verbose: progress and details on the console
+
+
+def fortschritt(text):
+    if AUSFUEHRLICH[0]:
+        print(text)
+
 
 def kurzname(text):
     text = unicodedata.normalize("NFC", text)
@@ -654,7 +661,7 @@ def code_version():
     erleben.py keeps the cache; any change to a measurement starts afresh."""
     import inspect
     summe = hashlib.sha256()
-    dateien = [f for f in PROJEKT.glob("*.py") if f.name != "erleben.py"]
+    dateien = [f for f in PROJEKT.glob("*.py") if f.name not in ("erleben.py", "sammelbild.py")]
     dateien += list((PROJEKT / "scripts").glob("*.py")) + list((PROJEKT / "hoerbild").rglob("*.py"))
     for f in sorted(dateien):
         summe.update(f.relative_to(PROJEKT).as_posix().encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
@@ -852,7 +859,8 @@ def text_zeilen(text, ordner, fehlt=False):
 FUER_DIE_KI = [
     "## For the AI reading this",
     "",
-    '- This report is measurements, not understanding. Read "At a glance", then look at the images it names.',
+    '- This report is measurements, not understanding. Read up to the end of "At a glance" and look at the images '
+    "listed there. Everything below is reference: search it for what you need, do not read it all.",
     "- Your part: recognise people, shows/films/games, songs, memes and brands yourself from frames, on-screen text, "
     "transcript and title/description. Name a person only with evidence (caption, mention, description) and say what "
     "it is, otherwise describe; mark this as recognised or looked up, apart from the measurements.",
@@ -945,6 +953,39 @@ def blickpunkte(anker, motion, ordner, anzahl=3):
     return gewaehlt
 
 
+def _bilder_liste(ordner, hinweis, text, punkte):
+    """The at most three images worth opening, in order; [] without the overview picture."""
+    ordner = Path(ordner)
+    if not (ordner / "sammelbild.jpg").is_file():
+        return []
+    z = ["`sammelbild.jpg` - the whole video in one picture (scene starts, striking moments, text); often enough"]
+    if hinweis and hinweis.get("image"):
+        z.append(f"`{hinweis['image']}` - the hidden shape at full size")
+    if (ordner / "text_uebersicht.jpg").is_file() and (text or {}).get("events"):
+        z.append("`text_uebersicht.jpg` - only if wording you need is unreadable in the overview")
+    else:
+        bild = next((b for _, _, b in punkte if b), None)
+        if bild:
+            z.append(f"`{bild}` - only to follow the motion at that moment")
+    return ["Look at, in this order (images are in this report's folder):",
+            *[f"{i}. {x}" for i, x in enumerate(z[:3], 1)], ""]
+
+
+def _ton_zusatz(ton):
+    """Held tones and unreliable music, appended to the tempo line."""
+    m = (ton or {}).get("musik") or {}
+    h = m.get("gehaltene_toene") or {}
+    z = ""
+    if h.get("anteil") is not None:
+        from musik import HALTE_ANTEIL
+        if h["anteil"] >= HALTE_ANTEIL:
+            z += (f"; held tones {round(100 * h['anteil'])} % of the time (likely a music bed or a steady hum, "
+                  "also under a voice)")
+    if m and not m.get("zuverlaessig", True):
+        z += "; mostly speech or noise, so beat and music figures are weak"
+    return z
+
+
 def kurzfassung_zeilen(anker, motion, ordner, text=None):
     """Section 'At a glance' (at most 9 points and the line 'Your part'): what a reader must know first,
     from measured values only."""
@@ -978,13 +1019,13 @@ def kurzfassung_zeilen(anker, motion, ordner, text=None):
         if c.get("count"):
             zeile += (f"; {round(100 * c['on_quarter_share'])} % of cuts on the beat "
                       f"(chance {round(100 * c['chance_quarter_share'])} %, p={c['p_quarter']:.2f})")
-        z.append(zeile)
+        z.append(zeile + _ton_zusatz(ton))
     elif ton and ton.get("tempo_bpm"):
         anteil = (ton.get("schnitte_auf_beat") or {}).get("anteil")
         z.append(f"- Tempo about {ton['tempo_bpm']} BPM"
-                 + (f"; {round(100 * anteil)} % of cuts on the beat" if anteil is not None else ""))
+                 + (f"; {round(100 * anteil)} % of cuts on the beat" if anteil is not None else "") + _ton_zusatz(ton))
     elif ton:
-        z.append("- Sound: present, but silent or without a clear beat")
+        z.append("- Sound: present, but silent or without a clear beat" + _ton_zusatz(ton))
     else:
         z.append("- Sound: none")
     punkte = _wendepunkte(ton)
@@ -1014,21 +1055,31 @@ def kurzfassung_zeilen(anker, motion, ordner, text=None):
             gesungen = any(s.get("gesungen") for s in ton.get("sprache") or [])
             zeile = (f"- Speech: {'sung (lyrics, uncertain)' if gesungen else 'yes'}, language {ton.get('sprache_sprache') or '?'}, about {worte} words"
                      if worte else "- Speech: none detected")
+            gesagt = " ".join(s["text"].strip() for s in ton.get("sprache") or [])
+            if gesagt:
+                zeile += f", starts {_schriftzug(gesagt, 160)}"
         subs = [s for s, _ in untertitel_dateien(ordner)]
         if subs:
             zeile += f"; platform subtitles: {', '.join(subs[:3])}"
         z.append(zeile)
+    punkte = blickpunkte(anker, motion, ordner)
+    bilder = _bilder_liste(ordner, hinweise[0] if hinweise else None, text, punkte)
     if text and text["events"]:
         import textbild
         wo = textbild.OVERVIEW if (Path(ordner) / textbild.OVERVIEW).is_file() else "text.md"
         z.append(f"- On-screen text: {len(text['events'])} events, most prominent "
-                 + ", ".join(_schriftzug(e["text"], 40) for e in _wichtige_texte(text, 3)) + f"; see `{wo}`")
-    punkte = blickpunkte(anker, motion, ordner)
+                 + ", ".join(_schriftzug(e["text"], 40) for e in _wichtige_texte(text, 5 if bilder else 3))
+                 + ("" if bilder else f"; see `{wo}`"))
+    angaben = [f"{name} {_schriftzug(ANGABEN[k], laenge)}" for k, name, laenge in
+               (("ersteller", "creator", 60), ("song", "song", 60), ("kuenstler", "artist", 60),
+                ("beschreibung", "description", 200)) if ANGABEN.get(k)]
+    if angaben:
+        z.append("- From the platform (not measured): " + ", ".join(angaben))
     if punkte:
         z.append("- Where to look first: " + "; ".join(
-            f"{zeit(t)} {grund}" + (f" `{bild}`" if bild else "") for t, grund, bild in punkte))
-    return ["## At a glance", "", *z[:9], "",
-            "Your part: look at those images and recognise who and what is shown; the tool only measures.", ""]
+            f"{zeit(t)} {grund}" + (f" `{bild}`" if bild and not bilder else "") for t, grund, bild in punkte))
+    return ["## At a glance", "", *bilder, *z[:10], "",
+            "Your part: recognise who and what is shown; the tool only measures.", ""]
 
 
 def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=None, text_fehlt=False):
@@ -1075,15 +1126,6 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
                 z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}{art}): {zitat}" if gesagt else "- Sprache: keine erkannt")
     else:
         z.append("- Ton: keiner")
-    z += text_mit_zeiten(ton)
-    z += untertitel_zeilen(ordner, ton)
-    z += ["", "Szenen:", "", "| Szene | Zeit | Bewegung | Verlauf | Kamera | Farben |", "|---|---|---|---|---|---|"]
-    for s, ps in zip(anker["szenen"], anker.get("pro_szene", [])):
-        kam = ps.get("kamera")
-        kam = kam if isinstance(kam, str) else (kam or {}).get("art", "")
-        kam = KAMERA_EN.get(kam, kam)          # the same words as the Camera line of "At a glance"
-        z.append(f"| {s['nr']} | {zeit(s['start'])}-{zeit(s['ende'])} | {ps.get('bewegung_mittel', '')} | {ps.get('verlauf', '')} "
-                 f"| {kam} | {' '.join(ps.get('palette', [])[:4])} |")
     z += motion_zeilen(motion, ordner)
     z += text_zeilen(bildtext, ordner, text_fehlt)
 
@@ -1135,6 +1177,16 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
                   "direction of motion), `stetigkeit.png`, `wechselrate.png`, `wechseltakt.png`, `wechselzwei.png` "
                   "(flicker). The verdict is a likelihood, not a reading.", ""]
         z += VERBORGEN
+    # Long tables last: they are for looking things up.
+    z += text_mit_zeiten(ton)
+    z += untertitel_zeilen(ordner, ton)
+    z += ["", "## Szenen", "", "| Szene | Zeit | Bewegung | Verlauf | Kamera | Farben |", "|---|---|---|---|---|---|"]
+    for s, ps in zip(anker["szenen"], anker.get("pro_szene", [])):
+        kam = ps.get("kamera")
+        kam = kam if isinstance(kam, str) else (kam or {}).get("art", "")
+        kam = KAMERA_EN.get(kam, kam)          # the same words as the Camera line of "At a glance"
+        z.append(f"| {s['nr']} | {zeit(s['start'])}-{zeit(s['ende'])} | {ps.get('bewegung_mittel', '')} | {ps.get('verlauf', '')} "
+                 f"| {kam} | {' '.join(ps.get('palette', [])[:4])} |")
     if frage:
         z += ["", f"**Frage des Nutzers:** {frage}"]
     z[2:2] = FUER_DIE_KI + kurzfassung_zeilen(anker, motion, ordner, bildtext)
@@ -1162,6 +1214,7 @@ def parse_args(argv=None):
     p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
                    help="analyse videos longer than 15 minutes anyway (needs a lot of memory)")
     p.add_argument("--song", help='supply "Title - Artist" when the platform omits the song')
+    p.add_argument("-v", "--verbose", action="store_true", help="show progress and details on the console")
     p.add_argument("--neu", "--fresh", dest="fresh", action="store_true",
                    help="measure again even if the output folder already holds a result for this video")
     return p.parse_args(argv)
@@ -1175,11 +1228,39 @@ def _gesamtbild(video, ordner, anker):
         print(f"Hinweis: Gesamtbild fehlgeschlagen: {e}", file=sys.stderr)
 
 
+_KURZ = (("motion peak", "PEAK"), ("flash", "FLASH"), ("climax", "CLIMAX"), ("calm", "CALM"), ("music", "MUSIC"))
+
+
+def _sammelbild(video, ordner, anker, motion, text):
+    """sammelbild.jpg: choose the moments and have sammelbild.py draw them. Never raises."""
+    try:
+        from sammelbild import DATEI, sammelbild
+        (ordner / DATEI).unlink(missing_ok=True)
+        v = anker["video"]
+        punkte = [(t, next((kurz for wort, kurz in _KURZ if wort in grund), "LOOK"))
+                  for t, grund, _ in blickpunkte(anker, motion, ordner)]
+        texte = []
+        for e in _wichtige_texte(text, TEXT_ZEILEN):
+            m = re.search(r"t(\d+\.\d+)\.jpg$", str(e.get("proof_image") or ""))
+            texte.append(float(m.group(1)) if m else (e["start"] + e["end"]) / 2)
+        szenen = [(s["nr"], s["start"], s["dauer"]) for s in anker.get("szenen") or []]
+        verborgen = None
+        if VERBORGEN_INFO:
+            h = min(VERBORGEN_INFO, key=lambda x: x["stage"] != "likely")
+            verborgen = (h.get("image"), f"hidden in motion/flicker ({h['stage']}), "
+                         f"{h['from_s']:.1f}-{h['to_s']:.1f} s: motion map | normal frame")
+        kopf = (f"{Path(video).name}  {zeit(v['dauer'])}  {len(anker.get('schnitte') or [])} cuts  |  "
+                "time order, left to right  |  yellow = look closely")
+        sammelbild(str(video), ordner, v["dauer"], punkte, texte, szenen, verborgen, kopf)
+    except Exception as e:
+        print(f"Note: overview picture failed: {e}", file=sys.stderr)
+
+
 def _messen(a, video, ordner, t0):
     """Measure everything; returns (anker, motion, on-screen text, failed parts, listening model missing,
     text recognition missing)."""
     from anker import analysiere, VideoZuLang, AUSFAELLE
-    print("Messe Schnitte, Bewegung, Farbe und Ton ...")
+    fortschritt("Messe Schnitte, Bewegung, Farbe und Ton ...")
     try:
         anker = analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,
                            musik=not a.ohne_musik, erlaube_lang=a.erlaube_lang)
@@ -1189,7 +1270,7 @@ def _messen(a, video, ordner, t0):
         sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
     if anker is None:
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
-    print(f"Anker fertig nach {time.time() - t0:.0f} s")
+    fortschritt(f"Anker fertig nach {time.time() - t0:.0f} s")
     _gesamtbild(video, ordner, anker)
     motion, ausfaelle, ohne_hoermodell = None, list(AUSFAELLE), False
     ton = anker.get("ton") or {}
@@ -1207,7 +1288,7 @@ def _messen(a, video, ordner, t0):
         try:
             from motion import analyse
             motion = analyse(str(video), str(ordner))
-            print(f"Motion timing: {time.time() - t1:.0f} s")
+            fortschritt(f"Motion timing: {time.time() - t1:.0f} s")
         except Exception as e:
             print(f"Note: motion timing failed: {e}", file=sys.stderr)
             ausfaelle.append("motion timing")
@@ -1221,7 +1302,7 @@ def _messen(a, video, ordner, t0):
                 ohne_texterkennung = True      # optional: keep the result until RapidOCR is installed
                 print("Note: on-screen text not read, it needs RapidOCR (optional): " + textbild.INSTALL)
             else:
-                print(f"On-screen text: {time.time() - t1:.0f} s")
+                fortschritt(f"On-screen text: {time.time() - t1:.0f} s")
         except Exception as e:
             print(f"Note: reading on-screen text failed: {e}", file=sys.stderr)
             ausfaelle.append("on-screen text")
@@ -1229,7 +1310,7 @@ def _messen(a, video, ordner, t0):
     if not a.ohne_verborgen:
         t1 = time.time()
         verborgene_bewegung(video, ordner, anker)
-        print(f"Suche nach versteckten Formen: {time.time() - t1:.0f} s")
+        fortschritt(f"Suche nach versteckten Formen: {time.time() - t1:.0f} s")
         if VERBORGEN_FEHLER:
             ausfaelle.append("hidden shape search")
     else:
@@ -1241,6 +1322,7 @@ def _messen(a, video, ordner, t0):
 
 def main():
     a = parse_args()
+    AUSFUEHRLICH[0] = a.verbose
     problem = ffmpeg_problem()
     if problem:
         sys.exit(problem)
@@ -1276,10 +1358,13 @@ def main():
         VERBORGEN_INFO[:] = cache.get("hidden_info") or []
         if not (ordner / "gesamtbild.png").is_file():
             _gesamtbild(video, ordner, anker)
+        if not (ordner / "sammelbild.jpg").is_file():
+            _sammelbild(video, ordner, anker, motion, text)
     else:
         # A run that stops half way must not leave a fingerprint for files it overwrote.
         (ordner / CACHE_DATEI).unlink(missing_ok=True)
         anker, motion, text, ausfaelle, ohne_hoermodell, ohne_texterkennung = _messen(a, video, ordner, t0)
+        _sammelbild(video, ordner, anker, motion, text)
         if ausfaelle:
             print(f"Note: result not cached, the next run measures again. Failed: {', '.join(ausfaelle)}")
         else:
@@ -1288,17 +1373,19 @@ def main():
     strom = None
     if not a.nur_anker:
         from strom import erlebe
-        print("Videomodell schaut das Video ...")
+        fortschritt("Videomodell schaut das Video ...")
         strom = erlebe(str(video), str(ordner), frage=a.frage)
 
     bericht = schreibe_bericht(video, ordner, anker, strom, a.frage, motion, text, ohne_texterkennung)
-    print(f"Fertig nach {time.time() - t0:.0f} s")
+    fortschritt(f"Fertig nach {time.time() - t0:.0f} s")
+    fortschritt(f"UEBERSICHT: {ordner / 'zeitachse.png'}")
+    print(f"Duration {zeit(anker['video']['dauer'])}, {len(anker.get('schnitte') or [])} cuts")
     print(f"BERICHT: {bericht}")
-    print(f"UEBERSICHT: {ordner / 'zeitachse.png'}")
+    print('Read bericht.md from the top: "At a glance" names the images; the rest is reference, search it.')
     try:
         from aufraeumen import groesse, loesche, mb
-        print(f"AUSGABE: {ordner} ({mb(groesse(ordner))}). Nicht mehr gebraucht? "
-              f"python aufraeumen.py \"{ordner}\" loescht sie, --nur-bilder behaelt den Bericht.")
+        print(f"AUSGABE: {mb(groesse(ordner))} in that folder. Delete only if the user agrees: "
+              "python scripts/run.py clean <folder> (--images-only keeps the report).")
         if sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get("VIDEO_SENSE_NICHT_FRAGEN"):
             antwort = input("Ausgabe behalten? [J = behalten / n = loeschen / b = nur Bericht behalten] ").strip().lower()
             if antwort in ("n", "nein", "no"):

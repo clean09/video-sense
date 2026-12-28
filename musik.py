@@ -114,8 +114,8 @@ def _halte_zeile(musik):
     if not h:
         return []
     if h["anteil"] >= HALTE_ANTEIL:
-        return ["- Held tones: **yes**, %d %% of the time, first at %s. Sustained notes, so very likely a music bed, also under "
-                "any voice (a steady hum or whine would look the same)" % (round(100 * h["anteil"]), _zeit(h["ab_s"]))]
+        return ["- Held tones: **yes**, %d %% of the time, first at %s. Sustained notes, so likely a music bed or a steady hum, "
+                "also under any voice" % (round(100 * h["anteil"]), _zeit(h["ab_s"]))]
     return ["- Held tones: hardly any (%d %% of the time). This does not rule out a very quiet or purely percussive "
             "music bed" % round(100 * h["anteil"])]
 

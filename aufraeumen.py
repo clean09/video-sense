@@ -24,7 +24,8 @@ from pathlib import Path
 PROJEKT = Path(__file__).resolve().parent
 WURZEL = Path(os.environ.get("VIDEO_SENSE_OUT") or PROJEKT / "ausgabe")
 BEHALTEN = {"bericht.md", "anker.json", "quelle.json", "motion.json", "motion.md"}
-EIGENE_DATEIEN = BEHALTEN | {"cache.json", "strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png"}
+EIGENE_DATEIEN = BEHALTEN | {"cache.json", "strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png",
+                             "sammelbild.jpg"}
 EIGENE_ORDNER = {"streifen", "uebergaenge", "spuren", "bewegungsbilder"}
 # textbild.py: the report points to the proof pictures, so --nur-bilder keeps text_belege
 BEHALTEN |= {"text.json", "text.md", "text_belege"}

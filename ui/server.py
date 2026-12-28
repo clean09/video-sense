@@ -216,7 +216,7 @@ class Runner:
             if self.busy():
                 return None
             folder = self.root / folder_name
-            cmd = [sys.executable, "-u", str(ERLEBEN), source, "--ausgabe", str(folder), "--nur-anker"]
+            cmd = [sys.executable, "-u", str(ERLEBEN), source, "--ausgabe", str(folder), "--nur-anker", "--verbose"]
             if fast:
                 cmd.append("--ohne-verborgen")
             if not speech:

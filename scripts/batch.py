@@ -72,6 +72,7 @@ def main(argv=None):
             failed += 1
             print(f"FEHLER {video.name}: {error_reason(result)}")
     print(f"{len(dateien) - failed} von {len(dateien)} Videos analysiert.")
+    print('Next: read each bericht.md only up to the end of "At a glance" and look at its sammelbild.jpg.')
     return 1 if failed else 0
 
 

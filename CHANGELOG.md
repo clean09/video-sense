@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `sammelbild.jpg`: the whole video in one picture of at most 1.2 MP, listed first under "Look at" in "At a glance".
+- Sparing use for AI readers: the console is short (`--verbose` shows progress), long tables moved to the end of the report, guides say to read only the head.
 - Singing that the voice filter removes is transcribed in a second pass and marked "sung (lyrics, uncertain)".
 - "Held tones" line in the music section: sustained notes reveal a quiet music bed under speech.
 - README section on what video-sense runs, downloads, sends and stores, example prompts, a security policy and a plugin icon.

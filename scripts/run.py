@@ -75,12 +75,18 @@ Start
   python {run} "<video file or link>" --measure-only
   Not set up yet? Run once: python {setup}   (needs ffmpeg; yt-dlp only for links)
   Prints BERICHT: <folder>/bericht.md. A second run on the same video reuses the measurement (--fresh measures again).
+  The console is short on purpose; --verbose shows progress.
 
-Look, in this order
-  1. bericht.md: "For the AI reading this", then "At a glance". A hidden-shape hint there comes first: open its image.
-  2. gesamtbild.png (whole video as a grid), zeitscheibe.png, zeitachse.png (motion curve, loudness, beat).
-  3. streifen/ (frames per scene), uebergaenge/ (around each cut), text_uebersicht.jpg (on-screen text), bewegungsbilder/.
-  4. Then write: a first impression, the few moments that matter with times, what carries the video.
+Work sparingly (every image and every file you read costs tokens again on each later turn)
+  1. Read only the head of bericht.md: from the top ("For the AI reading this") to the end of "At a glance"
+     with its line "Your part" (about the first 30 lines).
+  2. Look at sammelbild.jpg (the whole video in one picture), then at most the other images "Look at" lists.
+     A hidden-shape hint must be followed: open its image.
+  3. Look things up only when a question stays open: search bericht.md (grep) for the section or time, then open
+     one streifen/ or uebergaenge/ image for that moment. Do not read JSON files, whole folders of images or
+     the whole report.
+  4. Several videos: run "batch <folder>" first, then per video only the head and sammelbild.jpg.
+  5. Then write: a first impression, the few moments that matter with times, what carries the video.
 
 Your part
   The tool only measures. Recognise people, shows, films, games, songs, memes and brands yourself from the frames,
