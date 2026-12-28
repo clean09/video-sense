@@ -53,7 +53,7 @@ It needs a place where Claude can run local commands, such as Claude Code. It wo
 
 ## Privacy
 
-The plugin collects nothing and has no server. The tool measures on your own computer. If you give it a link, it downloads that video from its platform. Claude reads the report and the pictures as part of your conversation. The full list of what the tool runs, downloads and stores is in the [privacy section](https://github.com/clean09/video-sense#privacy-what-it-runs-downloads-and-sends).
+The plugin collects nothing and has no server. The tool measures on your own computer. If you give it a link, it downloads that video from its platform and keeps it on your computer, together with its description and the name of its creator, until you delete it. Claude reads the report and the pictures as part of your conversation. The full list of what the tool runs, downloads and stores is in the [privacy section](https://github.com/clean09/video-sense#privacy-what-it-runs-downloads-and-sends).
 
 Questions or problems: [open an issue](https://github.com/clean09/video-sense/issues).
 """ % SETUP_LINK
