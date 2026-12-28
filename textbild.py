@@ -1,6 +1,6 @@
 """Read on-screen text (titles, burned-in subtitles, typography) and list it over time.
 
-    python textbild.py <video> <outdir> [--fps 3] [--budget 300]
+    python textbild.py <video> <outdir> [--fps 3] [--budget SECONDS]
 
 Writes text.json, text.md, proof pictures (text_belege/) and a contact sheet of them
 (text_uebersicht.jpg). Optional module: needs RapidOCR (requirements-ocr.txt).
@@ -43,13 +43,14 @@ SMALL_TRIGGER, SMALL_HEIGHT, SMALL_MAX = 0.02, 0.009, 0.03
 # minutes), so the tiles are only read in frames with at most this many detected lines.
 SMALL_MAX_LINES = 10
 TILE_OVERLAP = 200
-# Reading may take BUDGET_S. When it would run over, the rest of the video is sampled further
-# apart (at least every MAX_EVERY seconds) and text.json says which ranges ("coarse"). Videos
-# longer than LONG_S also read their small print only every SMALL_EVERY seconds and keep the
-# lines found last in between: that alone is a third of the time on screen recordings.
-BUDGET_S = 300.0
+# Videos up to LONG_S are read completely. Longer ones may take BUDGET_S. When that would run
+# over, small print is read only every SMALL_EVERY seconds (and after cuts), the lines found
+# last are kept in between, and the rest of the video is sampled further apart (at least every
+# MAX_EVERY seconds); text.json says which ranges ("coarse").
+LONG_S = 2100.0
+BUDGET_S = 600.0
 MAX_EVERY = 30.0
-LONG_S, SMALL_EVERY = 900.0, 2.0
+SMALL_EVERY = 2.0
 # Share of the budget for reading; the rest is left for the proof pictures.
 SAMPLING_SHARE = 0.75
 # Samples before the speed of this machine is trusted.
@@ -410,11 +411,13 @@ def note_step(coarse, start, every, step):
                        "every_s": round(every, 1)})
 
 
-def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None):
+def sample_video(video, engine, fps, cuts, workers=1, budget_s=None, coarse=None, thinned=None):
     """Read the video once, front to back. Returns (samples, duration, ocr_calls).
 
-    samples is a list of (time, detections). coarse collects the ranges that were sampled
-    further apart than 1/fps because the budget ran short.
+    samples is a list of (time, detections). budget_s None means BUDGET_S for videos longer
+    than LONG_S and no limit otherwise. coarse collects the ranges that were sampled further
+    apart than 1/fps because the budget ran short, thinned the time from which small print was
+    read less often.
     """
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -423,8 +426,12 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None)
     if not 0 < video_fps < 1000:
         video_fps = 30.0
     length = video_length(cap, video_fps)
-    small_every = SMALL_EVERY if budget_s and length > LONG_S else 0.0
-    small_found, small_time = [], -1e9
+    if budget_s is None:
+        budget_s = BUDGET_S if length > LONG_S else 0.0
+    # small_known: small_found belongs to the shot and lettering on screen now.
+    small_every, small_known, small_found, small_time = 0.0, False, [], -1e9
+    new_shot = False
+    thinned = [] if thinned is None else thinned
     wanted = 1.0 / fps
     step, started = wanted, clock.monotonic()
     coarse = [] if coarse is None else coarse
@@ -438,22 +445,29 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None)
     queue, ahead = deque(), 2 * workers
 
     def finish(item):
-        nonlocal detections, small_found
+        nonlocal detections, small_found, small_known
+        if item["cut"]:
+            small_found, small_known = [], False
         if item["found"] is not None:
             boxes, tiles, small = item["found"].result()
             detections = recognise(engine, item["frame"], cache,
                                    boxes=[] if boxes is None else boxes,
                                    readers=readers)
+            if small and tiles is None and not small_known:
+                # New shot or small print just appeared: nothing to keep, read the tiles now.
+                tiles = list(readers.map(lambda t: detect(engine, t[2]),
+                                         cut_tiles(item["original"])))
             if tiles is not None:
                 small_found = small_print(engine, item["original"], tile_caches, detections,
                                           boxes=[[] if t is None else t for t in tiles],
                                           readers=readers)
                 detections = detections + small_found
-            elif small and not item["cut"]:
+            elif small:
                 detections = detections + [d for d in small_found if all(
                     overlap(o["box"], d["box"]) <= 0.5 for o in detections)]
             else:
                 small_found = []
+            small_known = small
         thumb = item["thumb"]
         copies = [dict(d, thumb=thumb) for d in detections]
         samples.append((item["time"], copies))
@@ -480,6 +494,7 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None)
             if after_cut:
                 waiting = None  # no motion measurement across a cut
                 # Sampled further apart, a cut just after a sample is not worth another one.
+                new_shot = True
                 after_cut = step <= wanted or time - last_read >= step / 2
             partner = waiting is not None and index >= waiting[0]
             if not (due or after_cut or partner):
@@ -496,6 +511,9 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None)
                 step = pace(wanted, clock.monotonic() - started, len(samples), length - time,
                             budget_s)
                 note_step(coarse, time, step, wanted)
+                if step > wanted * 1.01 and not small_every:
+                    small_every = SMALL_EVERY
+                    thinned.append(round(time, 1))
             while next_sample - half_frame <= time:
                 next_sample += step
             last_read = time
@@ -505,7 +523,7 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None)
                 frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
             small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None, fx=1 / 3,
                                fy=1 / 3, interpolation=cv2.INTER_AREA)
-            item = {"time": time, "found": None, "cut": after_cut, "frame": None, "original": None,
+            item = {"time": time, "found": None, "cut": False, "frame": None, "original": None,
                     "after": None, "before": flow_picture(frame),
                     "thumb": cv2.resize(small, (32, 32), interpolation=cv2.INTER_AREA)}
             if (previous_small is None or small.shape != previous_small.shape
@@ -515,7 +533,8 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None)
                 if read_tiles:
                     small_time = time
                 item.update(found=pool.submit(detect_frame, engine, frame, original, read_tiles),
-                            frame=frame, original=original)
+                            frame=frame, original=original, cut=new_shot)
+                new_shot = False
                 previous_small = small
                 calls += 1
             queue.append(item)
@@ -950,7 +969,9 @@ def reading_note(data, ranges=6):
         parts.append(f"sampled further apart in {named}{more}, so text shown for less than that "
                      "step can be missing there")
     if data.get("small_print_every_s"):
-        parts.append(f"small print read only every {data['small_print_every_s']:g} s")
+        since = clock_time(data.get("small_print_thinned_from_s", 0))
+        parts.append(f"small print read only every {data['small_print_every_s']:g} s "
+                     f"from {since} on")
     return f"Long video, text was not read continuously: {'; '.join(parts)}." if parts else ""
 
 
@@ -996,32 +1017,35 @@ def markdown(data):
     return "\n".join(lines + [""])
 
 
-def textbild(video, outdir, fps=3.0, engine=None, budget_s=BUDGET_S):
+def textbild(video, outdir, fps=3.0, engine=None, budget_s=None):
     """Write text.json, text.md and the proof pictures. Returns the data, or None without RapidOCR.
 
     budget_s is the time the reading may take (0: no limit, every sample and all small print
-    are read); see BUDGET_S above. A passed engine is used by one thread only.
+    are read; None: BUDGET_S for videos longer than LONG_S, else no limit); see LONG_S above.
+    A passed engine is used by one thread only.
     """
     if not fps > 0:
         raise ValueError("fps must be positive")
     workers = 1
     if engine is None:
-        workers, threads = parallel_plan(os.cpu_count() or 1)
-        if load_engine(threads) is None:
+        if load_engine() is None:          # RapidOCR is missing
             return None
+        workers, threads = parallel_plan(os.cpu_count() or 1)
         engine = Engines(threads)
     outdir = Path(outdir)
     cuts = read_cuts(outdir)
-    coarse = []
-    samples, duration, calls = sample_video(video, engine, fps, cuts, workers, budget_s, coarse)
+    coarse, thinned = [], []
+    samples, duration, calls = sample_video(video, engine, fps, cuts, workers, budget_s, coarse,
+                                            thinned)
     data = {"note": NOTE, "duration": round(duration, 2), "fps": fps,
             "frames_sampled": len(samples), "ocr_calls": calls,
             "events": events_from(samples, duration)}
     if coarse:
         data["coarse"] = coarse
         forget_fine_detail(data["events"], coarse)
-    if budget_s and duration > LONG_S:
+    if thinned:
         data["small_print_every_s"] = SMALL_EVERY
+        data["small_print_thinned_from_s"] = thinned[0]
     add_layers(data["events"], cuts)
     outdir.mkdir(parents=True, exist_ok=True)
     write_proofs(video, outdir, data["events"])
@@ -1036,8 +1060,9 @@ def main(argv=None):
     parser.add_argument("video")
     parser.add_argument("outdir")
     parser.add_argument("--fps", type=float, default=3.0, help="OCR samples per second")
-    parser.add_argument("--budget", type=float, default=BUDGET_S,
-                        help="seconds the reading may take on long videos (0: no limit)")
+    parser.add_argument("--budget", type=float,
+                        help=f"seconds the reading may take (0: no limit; default: {BUDGET_S:g} "
+                             f"for videos over {LONG_S / 60:g} min, else no limit)")
     args = parser.parse_args(argv)
     if not args.fps > 0:
         parser.error("--fps must be positive")

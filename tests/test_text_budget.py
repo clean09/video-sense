@@ -61,17 +61,24 @@ def video_bauen(pfad, sekunden=20):
     aus.release()
 
 
-def pruefe_kleindruck(t):
-    """Small print of a long video is read less often and kept in between."""
-    video = str(Path(t) / "klein.mp4")
-    aus = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (1280, 720))
+def kleines_video(pfad, sichtbar=lambda k: True, sekunden=10):
+    """1280x720 with one small line (16 px high), and a moving shape so every sample is read."""
+    aus = cv2.VideoWriter(pfad, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (1280, 720))
     assert aus.isOpened()
-    for k in range(10 * FPS):
+    for k in range(sekunden * FPS):
         bild = np.full((720, 1280, 3), 30, np.uint8)
-        cv2.rectangle(bild, (100, 100), (260, 116), (255,) * 3, -1)     # 16 px of 1280: small
+        if sichtbar(k):
+            cv2.rectangle(bild, (100, 100), (260, 116), (255,) * 3, -1)
         cv2.rectangle(bild, (100 + 7 * k, 500), (300 + 7 * k, 600), (120,) * 3, -1)
         aus.write(bild)
     aus.release()
+
+
+def pruefe_kleindruck(t):
+    """Small print is read less often only when the budget runs short, and stays in every
+    sample: also right after cuts and as soon as it appears."""
+    video = str(Path(t) / "klein.mp4")
+    kleines_video(video)
     rufe = []
     original = textbild.small_print
 
@@ -79,18 +86,39 @@ def pruefe_kleindruck(t):
         rufe.append(1)
         return original(*args, **kw)
 
-    alt = textbild.LONG_S
+    def lesen(pfad, schnitte=(), budget=None, workers=1):
+        del rufe[:]
+        ab = []
+        samples = textbild.sample_video(pfad, Ersatz(), 3.0, list(schnitte), workers=workers,
+                                        budget_s=budget, thinned=ab)[0]
+        return samples, len(rufe), ab
+
+    alt = textbild.LONG_S, textbild.pace
     textbild.small_print = zaehlen
     try:
-        kurz = textbild.textbild(video, Path(t) / "k1", engine=Ersatz())
-        oft = len(rufe)
+        samples, oft, ab = lesen(video)
+        pruefe(oft >= 25 and not ab, f"kurz: Kacheln immer: {oft}")
         textbild.LONG_S = 5.0
-        lang = textbild.textbild(video, Path(t) / "k2", engine=Ersatz())
-        pruefe(oft >= 25 and 3 <= len(rufe) - oft <= 7, f"Kacheln: {oft} und {len(rufe) - oft}")
-        pruefe(len(kurz["events"]) == len(lang["events"]) == 1,
-               f"Zeile bleibt durchgehend: {kurz['events']} {lang['events']}")
+        samples, n, ab = lesen(video)
+        pruefe(n >= 25 and not ab, f"lang, genug Zeit: nichts wird ausgelassen: {n}")
+        # The budget "runs short" from the start, without changing the sample spacing much.
+        textbild.pace = lambda step, *a: step * 1.02
+        samples, n, ab = lesen(video)
+        pruefe(3 <= n <= 7 and ab == [0.0], f"knapp: Kacheln seltener: {n}, ab {ab}")
+        pruefe(all(len(f) == 1 for _, f in samples), "Zeile in jeder Probe")
+        schnitte = [1.3 * k for k in range(1, 8)]
+        for workers in (1, 4):
+            samples, n, _ = lesen(video, schnitte, workers=workers)
+            fehlt = [round(z, 2) for z, f in samples if not f]
+            pruefe(not fehlt and 7 <= n <= 14, f"nach Schnitten fehlt die Zeile: {fehlt}, {n}")
+        spaet = str(Path(t) / "spaet.mp4")
+        kleines_video(spaet, lambda k: k >= 33)
+        samples = lesen(spaet)[0]
+        fehlt = [round(z, 2) for z, f in samples if z > 3.34 and not f]
+        pruefe(not fehlt, f"neu erschienene Zeile fehlt: {fehlt}")
     finally:
-        textbild.LONG_S, textbild.small_print = alt, original
+        textbild.LONG_S, textbild.pace = alt
+        textbild.small_print = original
 
 
 def lauf(video, ziel, **kw):
@@ -178,10 +206,15 @@ def main():
             ohne = textbild.textbild(video, Path(t) / "ohne", engine=Ersatz(), budget_s=0)
             pruefe("coarse" not in ohne and ohne["frames_sampled"] >= 60, "budget 0: ohne Grenze")
 
-            textbild.PACE_AFTER, textbild.LONG_S = alt[0], 10.0    # a "long" video
-            lang = textbild.textbild(video, Path(t) / "lang", engine=Ersatz())
-            pruefe(lang.get("small_print_every_s") == textbild.SMALL_EVERY and "coarse" not in lang,
-                   "lang: Kleindruck seltener, Abstand bleibt")
+            textbild.LONG_S = 10.0    # a "long" video gets the budget by default
+            alt_budget = textbild.BUDGET_S
+            textbild.BUDGET_S = 1.0
+            lang = textbild.textbild(video, Path(t) / "lang", engine=Ersatz(0.1))
+            textbild.BUDGET_S = alt_budget
+            pruefe(lang.get("coarse") and lang.get("small_print_every_s") == textbild.SMALL_EVERY,
+                   "lang: Standard-Budget greift")
+            satz = textbild.reading_note(lang)
+            pruefe("small print read only every 2 s from 0:0" in satz, satz)
         finally:
             textbild.PACE_AFTER, textbild.LONG_S = alt
     print(f"text_budget: {ANZAHL[0]} Pruefungen, {len(FEHLER)} fehlgeschlagen")
