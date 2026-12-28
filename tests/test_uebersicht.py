@@ -61,6 +61,20 @@ class Parts(unittest.TestCase):
         self.assertEqual(uebersicht.layout(8, 9 / 16)[1], 4)
         self.assertGreaterEqual(uebersicht.layout(8, 9 / 16)[3], 200)
 
+    def test_unreliable_music_gives_no_drop_voice_or_mood(self):
+        music = {"ereignisse": [{"typ": "Drop", "zeit_s": 1.0}], "gesang": {"anteil": 0.9, "stil": "rap"},
+                 "stimmung": {"stimmung": "serious"}, "zuverlaessig": True}
+        anker = {"video": {"dauer": 10.0}, "schnitte": [5.0], "ton": {"musik": music}}
+        self.assertEqual(uebersicht.notable(anker, None, []), ["drop at 0:01.0", "voice: rap"])
+        self.assertIs(uebersicht.reliable_music(anker), music)
+        music["zuverlaessig"] = False
+        self.assertEqual(uebersicht.notable(anker, None, []), [])
+        self.assertEqual(uebersicht.reliable_music(anker), {})
+
+    def test_failed_sound_analysis_is_not_called_no_sound(self):
+        self.assertEqual(uebersicht.speech_cell({"video": {"hat_ton": True}, "ton": None}), "sound not measured")
+        self.assertEqual(uebersicht.speech_cell({"video": {"hat_ton": False}, "ton": None}), "no sound")
+
     def test_landscape_videos_among_upright_ones_get_two_rows(self):
         self.assertEqual(uebersicht.inner_grid(4, 16 / 9, 548, 244), (2, 2))
         self.assertEqual(uebersicht.inner_grid(4, 9 / 16, 548, 244), (4, 1))

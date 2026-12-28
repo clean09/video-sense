@@ -66,7 +66,7 @@ def look(anker):
 def speech_cell(anker):
     ton = anker.get("ton")
     if ton is None:
-        return "no sound"
+        return "sound not measured" if anker["video"].get("hat_ton") else "no sound"
     if ton.get("sprache_fehler"):
         return "?"
     segments = ton.get("sprache") or []
@@ -88,11 +88,17 @@ def text_cell(text):
     return "yes " + " ".join(_schriftzug(e["text"], 40) for e in top)
 
 
+def reliable_music(anker):
+    """The music measurement, empty if it is marked unreliable (mostly speech or noise): then no drop, voice, mood."""
+    music = (anker.get("ton") or {}).get("musik") or {}
+    return music if music.get("zuverlaessig", True) else {}
+
+
 def notable(anker, motion, shapes):
     """What sets this video apart, strongest first, from measured values only."""
     found = []
     ton = anker.get("ton") or {}
-    music = ton.get("musik") or {}
+    music = reliable_music(anker)
     cuts = anker.get("schnitte") or []
     duration = anker["video"]["dauer"]
     if shapes:
@@ -136,7 +142,7 @@ def row(folder):
     tempo = ((motion or {}).get("timing") or {}).get("tempo_bpm") or ton.get("tempo_bpm")
     key = music.get("tonart") or {}
     brightness, colours = look(anker)
-    mood = [(music.get("stimmung") or {}).get("stimmung") or ""]
+    mood = [(reliable_music(anker).get("stimmung") or {}).get("stimmung") or ""]
     if brightness is not None:
         mood.append("dark" if brightness < 0.3 else "bright" if brightness > 0.6 else "medium light")
     return {

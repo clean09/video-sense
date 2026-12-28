@@ -359,7 +359,8 @@ def facts(folder, anker, motion, text, shapes, start, end):
     music = [e for e in here if e[1] == "MUSIK" and not e[2].startswith(("key ", "music analysis ends"))]
     analysed = ((ton or {}).get("musik") or {}).get("dauer_s")
     if music:
-        out.append("Music:")
+        reliable = ((ton or {}).get("musik") or {}).get("zuverlaessig", True)
+        out.append("Music:" if reliable else "Music (uncertain: mostly speech or noise):")
         out += _capped(["  %s %s" % (zeit(e[0]), _readable(e)) for e in music])
     elif analysed and analysed <= start:
         out.append("Music: not analysed here (only the first %.0f s)" % analysed)

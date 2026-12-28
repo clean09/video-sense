@@ -161,6 +161,18 @@ class Show(unittest.TestCase):
             self.assertIn("zeige", [f.name for f in aufraeumen.eigene(Path(tmp))])
 
 
+class UnreliableMusic(unittest.TestCase):
+    def test_music_lines_are_marked(self):
+        anker = measured("clip.mp4")
+        music = {"ereignisse": [{"typ": "Drop", "zeit_s": 1.0, "beschreibung": "louder"}], "zuverlaessig": True}
+        anker["ton"]["musik"] = music
+        self.assertIn("Music:", zeige.facts(Path("."), anker, None, None, [], 0.0, 4.0))
+        music["zuverlaessig"] = False
+        lines = zeige.facts(Path("."), anker, None, None, [], 0.0, 4.0)
+        self.assertNotIn("Music:", lines)
+        self.assertIn("Music (uncertain: mostly speech or noise):", lines)
+
+
 class Command(unittest.TestCase):
     def test_run_py_resolves_show(self):
         for name in ("show", "zeige"):

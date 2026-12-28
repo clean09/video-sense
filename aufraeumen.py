@@ -16,7 +16,9 @@ Ausgabe-Wurzel: $VIDEO_SENSE_OUT, sonst <repo>/ausgabe.
 import argparse
 import math
 import os
+import re
 import shutil
+import stat
 import sys
 import time
 from pathlib import Path
@@ -34,11 +36,12 @@ EIGENE_ORDNER |= {"text_belege"}
 # Written by zeitliste.py; text, so --images-only keeps them.
 BEHALTEN |= {"timeline.tsv", "timeline_kurz.tsv"}
 EIGENE_DATEIEN |= {"timeline.tsv", "timeline_kurz.tsv"}
-# Pictures asked for with "show" (scripts/zeige.py).
+# Pictures asked for with "show" (scripts/zeige.py). Only its own pictures go, the folder only when then empty.
 EIGENE_ORDNER |= {"zeige"}
-# The overview of a batch run (scripts/uebersicht.py) has a folder of its own.
+ZEIGE_BILD = re.compile(r"zeige_\d+\.\d\d(-\d+\.\d\d)?\.jpg")
+# The overview of a batch run (scripts/uebersicht.py); these names count only if ist_uebersicht() says so.
 BEHALTEN |= {"uebersicht.md"}
-EIGENE_DATEIEN |= {"uebersicht.md", "uebersicht.jpg"}
+UEBERSICHT_DATEIEN = {"uebersicht.md", "uebersicht.jpg"}
 
 
 def groesse(p):
@@ -92,14 +95,30 @@ def mb(b):
 def eigene(p):
     """Was Video Sense selbst in den Ordner geschrieben hat, in der obersten Ebene."""
     geladen = (p / "quelle.txt").is_file()  # nur bei einer URL: dann ist quelle.* der Download
+    namen = EIGENE_DATEIEN | (UEBERSICHT_DATEIEN if ist_uebersicht(p) else set())
     for f in p.iterdir():
-        if f.is_symlink():
+        if ist_link(f):  # Video Sense legt keine Links an
             continue
         if f.is_dir():
             if f.name in EIGENE_ORDNER:
                 yield f
-        elif f.name in EIGENE_DATEIEN or (geladen and f.name.startswith("quelle.")):
+        elif f.name in namen or (geladen and f.name.startswith("quelle.")):
             yield f
+
+
+def ist_link(p):
+    """Symlink oder Windows-Junction (die is_symlink() nicht meldet)."""
+    tag = getattr(os.lstat(p), "st_reparse_tag", 0)
+    return p.is_symlink() or bool(tag) and tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+
+
+def leere_zeige(ordner):
+    """Loescht die Bilder von zeige.py; eigene Dateien und dann auch der Ordner bleiben."""
+    for f in list(ordner.iterdir()):
+        if ZEIGE_BILD.fullmatch(f.name) and not ist_link(f) and f.is_file():
+            f.unlink()
+    if not any(ordner.iterdir()):
+        ordner.rmdir()
 
 
 def loesche(p, nur_bilder=False):
@@ -111,7 +130,12 @@ def loesche(p, nur_bilder=False):
     for f in list(eigene(p)):
         if nur_bilder and f.name in BEHALTEN:
             continue
-        shutil.rmtree(f) if f.is_dir() else f.unlink()
+        if not f.is_dir():
+            f.unlink()
+        elif f.name == "zeige":
+            leere_zeige(f)
+        else:
+            shutil.rmtree(f)
     if not any(p.iterdir()):
         p.rmdir()
     elif not nur_bilder:
