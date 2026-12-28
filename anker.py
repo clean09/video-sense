@@ -611,7 +611,7 @@ def analysiere_ton(video, schnitte, dauer, sprache, zeitgeber, bild=None, klang=
             try:
                 import musik as musik_modul
                 musik_feld, musik_hinweis = musik_modul.analysiere(
-                    wav, schnitte, bewegung, HZ, dauer, sprache_liste if sprache else None)
+                    wav, schnitte, bewegung, HZ, dauer, [s for s in sprache_liste if not s.get("gesungen")] if sprache else None)
             except Exception as e:
                 print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
                 musik_feld, musik_hinweis = None, "Musikanalyse fehlgeschlagen"
@@ -661,6 +661,56 @@ def verlauf_satz(w):
 _WHISPER = {}
 
 
+# Second pass without voice filter: VAD drops sung voices, but without it Whisper invents text on music
+# and noise. Limits measured on 45 test tracks: phantom sentences had avg_logprob -0.8 to -2.6,
+# real lyrics -0.3 to -0.75.
+SUNG_BELOW_WORDS = 3      # first pass found fewer words than this: try again
+SUNG_MIN_WORDS = 4        # fewer surviving words: report nothing
+SUNG_MIN_LOGPROB = -0.8
+SUNG_MIN_WORD_PROB = 0.5
+SUNG_MAX_COMPRESSION = 2.2
+SUNG_MAX_NO_SPEECH = 0.85
+SUNG_TEMPERATURES = 0.0   # no retries: retried windows only produced invented text and cost up to a minute
+PHANTOMS = ("thank you for watching", "thanks for watching", "please subscribe", "like and subscribe",
+            "subscribe to my channel", "see you in the next video", "see you next time", "subtitles by",
+            "amara.org", "untertitel", "vielen dank f\u00fcrs zuschauen", "\uad6c\ub3c5", "\u3054\u8996\u8074", "\u8bf7\u8ba2\u9605")
+
+
+def plausible_lyrics(segments):
+    """Keep the segments of the unfiltered pass that are unlikely to be hallucinated; [] if too little is left."""
+    keep = []
+    for sg in segments:
+        text = sg.text.strip()
+        words = [w for w in (sg.words or []) if (w.word or "").strip()]
+        if not words or any(p in text.lower() for p in PHANTOMS):
+            continue
+        if (sg.avg_logprob < SUNG_MIN_LOGPROB or sg.compression_ratio > SUNG_MAX_COMPRESSION
+                or sg.no_speech_prob > SUNG_MAX_NO_SPEECH
+                or sum(w.probability for w in words) / len(words) < SUNG_MIN_WORD_PROB):
+            continue
+        keep.append(sg)
+    tokens = [t for sg in keep for t in (w.word.strip(" .,!?").lower() for w in sg.words) if t]
+    # one or two words over and over is a decoding loop, not a chorus
+    if len(tokens) < SUNG_MIN_WORDS or len(set(tokens)) < max(3, 0.2 * len(tokens)):
+        return []
+    return keep
+
+
+def _segment_lists(segments, sung=False):
+    liste, woerter = [], []
+    for sg in segments:
+        t = sg.text.strip()
+        if t:
+            liste.append({"start": r(sg.start, 2), "ende": r(sg.end, 2), "text": t})
+            if sung:
+                liste[-1]["gesungen"] = True
+            for w in (sg.words or []):
+                wt = (w.word or "").strip()
+                if wt:
+                    woerter.append({"start": r(w.start, 2), "ende": r(w.end, 2), "wort": wt})
+    return liste, woerter
+
+
 def erkenne_sprache_woerter(wav, mit_fehler=False):
     """Gibt Segmente, Sprache und Wortzeiten zurück, optional mit Fehlergrund."""
     try:
@@ -668,15 +718,13 @@ def erkenne_sprache_woerter(wav, mit_fehler=False):
         if "m" not in _WHISPER:
             _WHISPER["m"] = WhisperModel("small", device="cpu", compute_type="int8")
         segs, info = _WHISPER["m"].transcribe(wav, vad_filter=True, beam_size=1, word_timestamps=True)
-        liste, woerter = [], []
-        for sg in segs:
-            t = sg.text.strip()
-            if t:
-                liste.append({"start": r(sg.start, 2), "ende": r(sg.end, 2), "text": t})
-                for w in (sg.words or []):
-                    wt = (w.word or "").strip()
-                    if wt:
-                        woerter.append({"start": r(w.start, 2), "ende": r(w.end, 2), "wort": wt})
+        liste, woerter = _segment_lists(segs)
+        if len(woerter) < SUNG_BELOW_WORDS:
+            segs2, info2 = _WHISPER["m"].transcribe(wav, vad_filter=False, beam_size=5, word_timestamps=True,
+                                                temperature=SUNG_TEMPERATURES)
+            sung = plausible_lyrics(segs2)
+            if sung:
+                (liste, woerter), info = _segment_lists(sung, sung=True), info2
         ergebnis = (liste, (info.language if liste else None), woerter)
         return (*ergebnis, None) if mit_fehler else ergebnis
     except Exception as e:
