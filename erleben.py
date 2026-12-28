@@ -701,7 +701,18 @@ def cache_optionen(a):
             "motion": not a.ohne_motion, "hidden": not a.ohne_verborgen, "text": not a.ohne_text}
 
 
-def lies_cache(ordner, kennung, optionen, version):
+def ist_grob(text):
+    """True if the time budget left on-screen text partly unread."""
+    return bool(text and (text.get("coarse") or text.get("small_print_every_s")))
+
+
+def text_passt(grob, damals, jetzt):
+    """May text read with the budget `damals` serve a run with `jetzt`? Text read completely always does,
+    coarse text only for the same or a tighter budget."""
+    return not grob or jetzt == damals or (jetzt is not None and 0 < jetzt <= (damals or 0))
+
+
+def lies_cache(ordner, kennung, optionen, version, textbudget=None):
     """The stored fingerprint if the folder holds a complete result for exactly this
     video, these options and this code, else None."""
     try:
@@ -723,6 +734,8 @@ def lies_cache(ordner, kennung, optionen, version):
         import textbild
         if textbild.load_engine() is not None:
             return None
+    if not text_passt(c.get("text_coarse"), c.get("text_budget"), textbudget):
+        return None
     noetig = ["anker.json", "zeitachse.png"] + (["motion.json"] if optionen["motion"] else [])
     if optionen.get("text") and not c.get("text_missing"):
         noetig += ["text.json", "text.md"]
@@ -732,9 +745,10 @@ def lies_cache(ordner, kennung, optionen, version):
 
 
 def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False, ohne_texterkennung=False,
-                   ohne_klassen=False):
+                   ohne_klassen=False, text_grob=False, textbudget=None):
     daten = {"schema": CACHE_SCHEMA, "video": kennung, "options": optionen, "code": version,
              "listening_missing": ohne_hoermodell, "text_missing": ohne_texterkennung, "sounds_missing": ohne_klassen,
+             "text_coarse": text_grob, "text_budget": textbudget,
              "hidden": list(VERBORGEN), "hidden_hits": list(VERBORGEN_TREFFER), "hidden_info": list(VERBORGEN_INFO)}
     try:
         (Path(ordner) / CACHE_DATEI).write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -910,6 +924,8 @@ def text_zeilen(text, ordner, fehlt=False):
     z += [f"Read by OCR, so it can be wrong; the pictures are authoritative. {len(in_gruppe) + len(einzeln)} of "
           f"{len(text['events'])} text events (the most important), all of them in `{ordner / 'text.md'}`."
           f"{uebersicht} Layer (overlay = put on top, scene = part of the filmed world) is a guess.", ""]
+    if textbild.reading_note(text):
+        z += [textbild.reading_note(text), ""]
     return z + [zeile for _, zeile in sorted(zeilen, key=lambda x: x[0])]
 
 
@@ -1254,6 +1270,14 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
     return ordner / "bericht.md"
 
 
+def _lesehinweis(text):
+    """What the time budget left unread, "" if nothing."""
+    if not ist_grob(text):
+        return ""
+    import textbild
+    return textbild.reading_note(text)
+
+
 def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehlt):
     """Timeline and the report of a long video (bericht_lang.py)."""
     import bericht_lang
@@ -1282,6 +1306,7 @@ def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehl
     state = {"hidden": verborgen, "shapes": list(VERBORGEN_INFO), "kinds": kinds, "sounds": sounds,
              "text": "off" if a.ohne_text else "failed" if text_fehlt == "failed" else
                      "missing" if text_fehlt else "read",
+             "text_note": _lesehinweis(text),
              "model": "off" if modell == "ran" and not strom else modell, "strom": strom,
              "motion": bool(motion), "question": a.frage, "important_texts": wichtig,
              "details": [(name, ANGABEN[k]) for k, name in
@@ -1289,6 +1314,13 @@ def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehl
                           ("beschreibung", "description")) if ANGABEN.get(k)],
              "subtitles": [s for s, _ in untertitel_dateien(ordner)]}
     return bericht_lang.schreibe(video, ordner, anker, motion, text, chapters, counts, state)
+
+
+def _budget(wert):
+    zahl = float(wert)
+    if not zahl >= 0:
+        raise argparse.ArgumentTypeError("must be 0 (no limit) or positive")
+    return zahl
 
 
 def parse_args(argv=None):
@@ -1307,6 +1339,8 @@ def parse_args(argv=None):
                    help="skip beat timing and frame cadence (motion.py)")
     p.add_argument("--ohne-text", "--no-text", dest="ohne_text", action="store_true",
                    help="skip reading on-screen text (textbild.py, needs requirements-ocr.txt)")
+    p.add_argument("--text-budget", type=_budget, metavar="SECONDS",
+                   help="time reading on-screen text may take (0: no limit; default: see textbild.py)")
     p.add_argument("--nur-anker", "--measure-only", action="store_true", help="measure without the video model")
     p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
                    help="analyse videos longer than 6 hours anyway")
@@ -1427,19 +1461,26 @@ def _messen(a, video, ordner, t0, stempel=None):
             print(f"Note: motion timing failed: {e}", file=sys.stderr)
             ausfaelle.append("motion timing")
     text, ohne_texterkennung = None, False
-    if "text" in fertig:
+    # The stage is stored as "text:<budget>": the stamp of stand.json leaves the budget out, so that picture
+    # and sound are kept when only the budget changes.
+    gelesen = next((s for s in fertig if s.startswith("text:")), None)
+    if gelesen:
         text = _gespeichert(ordner, "text.json")
+        if not a.ohne_text and not text_passt(ist_grob(text), json.loads(gelesen[5:]), a.text_budget):
+            text = None
+            fertig.remove(gelesen)          # it is read again and overwrites text.json
+            merke_stand(ordner, stempel, fertig)
     if not a.ohne_text and text is None:
         t1 = time.time()
         try:
             import textbild
-            text = textbild.textbild(str(video), str(ordner))
+            text = textbild.textbild(str(video), str(ordner), budget_s=a.text_budget)
             if text is None:
                 ohne_texterkennung = True      # optional: keep the result until RapidOCR is installed
                 print("Note: on-screen text not read, it needs RapidOCR (optional): " + textbild.INSTALL)
             else:
                 fortschritt(f"On-screen text: {time.time() - t1:.0f} s")
-                stufe_fertig("text")
+                stufe_fertig("text:" + json.dumps(a.text_budget))
         except Exception as e:
             print(f"Note: reading on-screen text failed: {e}", file=sys.stderr)
             ausfaelle.append("on-screen text")
@@ -1483,7 +1524,7 @@ def main():
     angaben_uebernehmen(ordner, video_kennung(a.quelle, video), song, eigener_ordner)
 
     kennung, optionen, version = inhalt_kennung(a.quelle, video), cache_optionen(a), code_version()
-    cache = None if a.fresh else lies_cache(ordner, kennung, optionen, version)
+    cache = None if a.fresh else lies_cache(ordner, kennung, optionen, version, a.text_budget)
     if cache:
         print(f"cache: reused {ordner}")
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
@@ -1509,7 +1550,8 @@ def main():
             from tonanalyse import musik_modul
             ohne_klassen = bool(not a.ohne_klang and anker.get("ton") and "geraeusche" not in anker
                                 and anker["video"]["dauer"] > musik_modul.FENSTER_MAX_S)
-            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell, ohne_texterkennung, ohne_klassen)
+            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell, ohne_texterkennung, ohne_klassen,
+                           text_grob=ist_grob(text), textbudget=a.text_budget)
         (ordner / STAND_DATEI).unlink(missing_ok=True)
 
     lang = anker["video"]["dauer"] >= kapitel.MIN_VIDEO_S

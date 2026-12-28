@@ -175,6 +175,8 @@ def not_measured(anker, state):
                   "off": "- On-screen text: not read (--no-text); signs, titles and credits are only in the pictures",
                   "missing": "- On-screen text: not read (needs requirements-ocr.txt)",
                   "failed": "- On-screen text: not read (reading failed)"}[state["text"]])
+    if state["text"] == "read" and state.get("text_note"):
+        lines[-1] += ". " + state["text_note"]
     lines.append({"ran": "- Video model: ran (see below)",
                   "off": "- Video model: not run (measurements only)",
                   "long": "- Video model: not run, it is off for videos over 10 min"}[state["model"]])

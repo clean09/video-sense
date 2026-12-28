@@ -74,6 +74,7 @@ jobs:
           python tests/test_langreste.py
           python tests/test_fremde_dateien.py
           python tests/test_waisen.py
+          python tests/test_textbudget_lang.py
           python tests/test_geraeusche.py
           python tests/test_gesang.py
           python tests/test_zeit.py
@@ -91,6 +92,7 @@ jobs:
           python tests/test_wechselbild.py
           python tests/test_wandern.py
           python tests/test_textbild.py
+          python tests/test_text_budget.py
           python tests/test_kapitel.py
           python tests/test_zeitliste.py
           python tests/test_lang.py
