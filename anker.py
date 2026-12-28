@@ -15,6 +15,7 @@ import time
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import cv2
@@ -1075,6 +1076,37 @@ def zeichne_auftrag(ordner, art, nr, idx, meta, bilder, fps):
 # ----------------------------------------------------------------------------
 # Hauptfunktion
 # ----------------------------------------------------------------------------
+def _ton_stand(video, sprache, klang, musik):
+    """Name of the stored sound result of a long video: everything it depends on. An interrupted run takes
+    the sound from there instead of transcribing hours of speech again."""
+    import hashlib
+    import stuecke
+    import tonanalyse
+    ordner = Path(__file__).resolve().parent
+    summe = hashlib.sha256()
+    for f in [ordner / n for n in ("anker.py", "bildanalyse.py", "bildstrom.py", "tonanalyse.py", "tonbild.py",
+                                   "musik.py", "klang.py", "geraeusche.py")] + sorted((ordner / "hoerbild").rglob("*.py")):
+        summe.update(f.read_bytes())
+    inhalt = json.dumps([stuecke.datei_kennung(video), summe.hexdigest(), sprache, klang, musik,
+                         tonanalyse.klassen_modell_da()])
+    return "ton_" + hashlib.sha256(inhalt.encode("utf-8")).hexdigest()[:24]
+
+
+def _ton(video, ausgabeordner, schnitte, dauer, sprache, bild, klang, bewegung, musik):
+    """tonanalyse over the whole track; the result of a long video is kept until anker.json is written."""
+    import stuecke
+    import tonanalyse
+    name = _ton_stand(video, sprache, klang, musik) if dauer > tonanalyse.musik_modul.FENSTER_MAX_S else None
+    ton = stuecke.lade(ausgabeordner, name) if name else None
+    if ton is None:
+        vorher = len(AUSFAELLE)
+        ton = tonanalyse.analysiere_ton(video, schnitte, dauer, sprache, bild=bild, klang=klang,
+                                        bewegung=bewegung, musik=musik, geraeusche=klang)
+        if name and ton and len(AUSFAELLE) == vorher and not ton.get("sprache_fehler"):
+            stuecke.speichere(ausgabeordner, name, ton)
+    return ton
+
+
 def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlaube_lang=False):
     t0 = time.time()
     if not video or not os.path.isfile(video):
@@ -1179,8 +1211,7 @@ def _messe(video, ausgabeordner, info, bild_analyse, sprache, klang, musik):
             except Exception as e:
                 print("Warnung: Bild-Ereignisse nicht berechenbar: %s" % e, file=sys.stderr)
                 AUSFAELLE.append("picture events")
-            ton = analysiere_ton(video, [c / fps for c in cuts], dauer, sprache, None, bild=bild, klang=klang,
-                                 bewegung=energie, musik=musik)
+            ton = _ton(video, ausgabeordner, [c / fps for c in cuts], dauer, sprache, bild, klang, energie, musik)
         except Exception as e:
             print("Warnung: Tonanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
             AUSFAELLE.append("sound analysis")
@@ -1196,6 +1227,8 @@ def _messe(video, ausgabeordner, info, bild_analyse, sprache, klang, musik):
         "pro_szene": pro_szene,
         "ton": ton,
     }
+    if ton and "geraeusche" in ton:
+        ergebnis["geraeusche"] = ton.pop("geraeusche")
 
     # --- Bilder: benoetigte Bildindizes bestimmen
     asp = breite / float(hoehe)
@@ -1244,6 +1277,12 @@ def _messe(video, ausgabeordner, info, bild_analyse, sprache, klang, musik):
 
     with open(os.path.join(ausgabeordner, "anker.json"), "w", encoding="utf-8") as fh:
         json.dump(ergebnis, fh, ensure_ascii=False, indent=1, default=_json_default)
+    for datei in Path(ausgabeordner).glob("stuecke/ton_*.json"):
+        datei.unlink()
+    try:
+        os.rmdir(os.path.join(ausgabeordner, "stuecke"))
+    except OSError:
+        pass
     return ergebnis
 
 
