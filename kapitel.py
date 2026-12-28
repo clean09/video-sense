@@ -130,6 +130,9 @@ def finde(anker):
         return []
     feats = features(anker)
     times = _candidates(anker, feats, duration)
+    real = len(times)
+    grid = [t for t in np.arange(10.0, duration, 10.0) if np.abs(times - t).min() > 10]
+    times = np.concatenate([times, grid])   # the grid only serves to split long parts without cuts or silence
     score, parts = novelty(feats, times)
     order = np.argsort(-score, kind="stable")
     chosen = []
@@ -139,11 +142,11 @@ def finde(anker):
                 and all(abs(t - times[i]) >= MIN_CHAPTER_S for i in chosen))
 
     wanted = int(duration // ONE_PER_S) - 1
-    floor = float(np.median(score))
+    floor = float(np.median(score[:real]))
     for i in order:
         if len(chosen) >= wanted or score[i] <= floor:
             break
-        if free(times[i]):
+        if i < real and free(times[i]):
             chosen.append(i)
     while True:                             # split what is still longer than 15 minutes
         edges = [0.0] + sorted(times[i] for i in chosen) + [duration]
@@ -152,9 +155,9 @@ def finde(anker):
             break
         a, b = long[0]
         inside = [i for i in order if a + MIN_CHAPTER_S <= times[i] <= b - MIN_CHAPTER_S]
-        if not inside:
-            break
-        chosen.append(inside[0])
+        clear = [i for i in inside if score[i] > floor]
+        even = a + (b - a) / np.ceil((b - a) / MAX_CHAPTER_S)       # no clear change: parts of similar length
+        chosen.append(clear[0] if clear else min(inside, key=lambda i: (abs(times[i] - even), i >= real)))
     chosen.sort(key=lambda i: times[i])
     edges = [0.0] + [float(times[i]) for i in chosen] + [duration]
     reasons = ["start of the video"]

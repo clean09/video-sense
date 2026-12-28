@@ -90,7 +90,17 @@ class Timeline(unittest.TestCase):
         self.assertEqual(sum(x[1] == "KAPITEL" for x in short), len(chapters))
         self.assertTrue(any(x[1] == "FORM" for x in short))
         self.assertTrue(any(x[1] == "SPRACHE" for x in short))
+        self.assertTrue(any(x[1] == "PEGEL" for x in short))      # hundreds of tempo changes push out neither
+        self.assertTrue(any(x[1] == "MUSIK" for x in short))
         self.assertGreater(max(float(x[1]) for x in rows(self.folder / "timeline_kurz.tsv") if x[2] == "TAKT"), 6000)
+
+    def test_outline_keeps_speech_of_a_language_without_spaces(self):
+        data = anker()
+        for segment in data["ton"]["sprache"]:
+            segment["text"] = "これは日本語の文章です。"
+        self.save("anker.json", data)
+        _, short, chapters = zeitliste.write(self.folder)
+        self.assertEqual(sum(x[1] == "SPRACHE" for x in short), len(chapters))
 
     def test_long_speech_is_split_without_losing_words(self):
         words = [{"start": float(t), "ende": t + 0.5, "wort": " word%d" % t} for t in list(range(10, 20)) + list(range(40, 120))]

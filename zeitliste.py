@@ -6,8 +6,8 @@ Reads anker.json and, where they exist, motion.json, text.json and cache.json (h
 left out. Writes into the same folder:
 
 - timeline.tsv        every event, one line each: time, seconds, kind, value, picture. Made to be searched.
-- timeline_kurz.tsv   the outline, at most 300 lines: chapters, hidden shapes, music, tempo changes,
-                      long silences, the loudest moment and the first speech of each chapter.
+- timeline_kurz.tsv   the outline, at most 300 lines: chapters, hidden shapes, the first speech of each
+                      chapter, long silences, the loudest moment of each chapter, music and tempo changes.
 """
 import json
 import re
@@ -25,6 +25,7 @@ TEXT_GAP_S = 10.0           # the same words again within this time belong to th
 TEXT_MIN_S = 1.5            # shorter or less certain readings are mostly noise from moving pictures
 TEXT_MIN_CONFIDENCE = 0.9
 LONG_SILENCE_S = 10.0
+NO_SPACES = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 HEADER = "# zeit\tsek\tart\twert\tbild\n"
 NOTE = ("# Search this file (grep), do not read it whole. sek = seconds, bild = picture in this folder. "
         "MINUTE sums up one minute; level (loudness) and motion are 0-1, cuts/min counts hard cuts. change = difference of picture and sound around a cut (1x = typical; "
@@ -283,6 +284,12 @@ def _spread(items, count):
     return [items[int((i + 0.5) * len(items) / count)] for i in range(max(0, count))]
 
 
+def _says_something(value):
+    """More than a single word in a speech line; scripts without spaces are counted by character."""
+    said = value.partition('"')[2].rstrip('"')
+    return len(said.split()) >= 2 or len(NO_SPACES.findall(said)) >= 4
+
+
 def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
     """The events of timeline_kurz.tsv, at most `limit`: whole kinds in this order, the last one that no
     longer fits is thinned out evenly."""
@@ -293,7 +300,8 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
     loud = (anker.get("ton") or {}).get("lautstaerke") or {}
     for a, b in spans:
         inside = [e for e in events if a <= e[0] < b]
-        first = next((e for e in inside if e[1] in ("SPRACHE", "GESANG") and len(e[2].split()) >= 5), None)
+        spoken = [e for e in inside if e[1] in ("SPRACHE", "GESANG")]
+        first = next((e for e in spoken if _says_something(e[2])), spoken[0] if spoken else None)
         if first:
             speech_starts.append(first)
         hz = loud.get("hz") or 10
@@ -305,8 +313,8 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
                      for a, b in silences(anker, LONG_SILENCE_S)]
     chosen = []
     for group in ([e for e in events if e[1] == "KAPITEL"], [e for e in events if e[1] == "FORM"],
-                  speech_starts, long_silences, [e for e in events if e[1] == "TAKT"], loudest,
-                  [e for e in events if e[1] == "MUSIK"]):
+                  speech_starts, long_silences, loudest, [e for e in events if e[1] == "MUSIK"],
+                  [e for e in events if e[1] == "TAKT"]):     # tempo changes last: there can be hundreds
         chosen += _spread(group, limit - len(chosen))
     return sorted(chosen, key=lambda e: (e[0], e[1] != "KAPITEL", e[1], e[2]))
 

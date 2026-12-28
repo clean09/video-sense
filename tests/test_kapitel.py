@@ -47,6 +47,13 @@ class Chapters(unittest.TestCase):
         self.assertTrue(len(found) >= 3)
         self.assertTrue(all(120 <= c["ende"] - c["start"] <= 900 for c in found))
 
+    def test_cuts_only_at_the_start_still_gives_chapters_within_the_limits(self):
+        data = {"video": {"dauer": 3600.0}, "schnitte": [float(t) for t in range(2, 600, 2)], "szenen": [],
+                "ton": None}
+        lengths = [c["ende"] - c["start"] for c in kapitel.finde(data)]
+        self.assertTrue(all(120 <= x <= 900 for x in lengths), lengths)
+        self.assertLessEqual(len(lengths), 8)                   # not chopped into two-minute pieces
+
     def test_without_sound_and_cuts(self):
         data = {"video": {"dauer": 1300}, "schnitte": [], "szenen": [], "ton": None,
                 "bewegung": {"hz": 10, "energie": [0.1] * 7000 + [0.9] * 6000}}
