@@ -176,13 +176,21 @@ def _ganzes_video(stueck):
 
 
 def _grosse_bilder(video, stueck):
-    """Blocks of MITTEL frames of the section's core. A video that is one section (a short clip) is read
-    with OpenCV, so that its pictures and numbers are exactly those of a plain pass over all frames."""
+    """(frames of MITTEL size, the same frames large enough for gesamtbild.py, width and height of the video)
+    in blocks over the section's core. A video that is one section (a short clip) is read with OpenCV, so
+    that its pictures and numbers are exactly those of a plain pass over all frames."""
     if not _ganzes_video(stueck):
         von, bis = (stueck.a if stueck.nr else 0.0), (None if stueck.letzt else stueck.b)
-        for block in bildstrom.bloecke(video, von, bis, seite=anker.MITTEL, block=64, genau=False,
-                                       threads=DECODER_THREADS):
-            yield block.bgr
+        info = bildstrom.info(video)
+        breite, hoehe = info["breite"], info["hoehe"]
+        mass = bildstrom.masse(breite, hoehe, anker.MITTEL)
+        for block in bildstrom.bloecke(video, von, bis, seite=gesamtbild.lange_seite(breite, hoehe), block=16,
+                                       genau=False, threads=DECODER_THREADS):
+            gross = block.bgr
+            if (gross.shape[2], gross.shape[1]) == mass:
+                yield gross, gross, breite, hoehe
+            else:
+                yield np.stack([cv2.resize(x, mass, interpolation=cv2.INTER_AREA) for x in gross]), gross, breite, hoehe
         return
     cap = cv2.VideoCapture(video)
     try:
@@ -190,24 +198,27 @@ def _grosse_bilder(video, stueck):
             ok, bild = cap.read()
             if not ok:
                 return
-            yield cv2.resize(bild, bildstrom.masse(bild.shape[1], bild.shape[0], anker.MITTEL),
-                             interpolation=cv2.INTER_AREA)[None]
+            hoehe, breite = bild.shape[:2]
+            mittel = cv2.resize(bild, bildstrom.masse(breite, hoehe, anker.MITTEL), interpolation=cv2.INTER_AREA)
+            yield mittel[None], [bild], breite, hoehe
     finally:
         cap.release()
 
 
-def zeichne_stueck(video, ordner, stueck, versatz, anzahl, fps, auftraege, einzeln, thumb_hoehe, spalten_datei):
+def zeichne_stueck(video, ordner, stueck, versatz, anzahl, fps, auftraege, einzeln, kacheln, thumb_hoehe,
+                   spalten_datei):
     """Draws the jobs that lie completely in this section and collects frames for the others.
 
     auftraege: (kind, nr, frame numbers, meta) with all numbers inside the section; einzeln: frame numbers
-    to hand back (jobs that cross a boundary, tiles). Returns (thumbnails {nr: [frames]}, {number: frame})."""
+    to hand back (jobs that cross a boundary); kacheln: frame numbers that are a tile of gesamtbild.py.
+    Returns (thumbnails {nr: [frames]}, {number: frame}, {number: tile})."""
     nutzer, faellig = {}, {}
     for j, (_, _, idx, _) in enumerate(auftraege):
         for q in set(idx):
             nutzer[q] = nutzer.get(q, 0) + 1
         faellig.setdefault(max(idx), []).append(j)
-    einzeln = set(einzeln)
-    gehalten, zurueck, thumbs, spalten = {}, {}, {}, []
+    einzeln, kacheln = set(einzeln), set(kacheln)
+    gehalten, zurueck, fertige_kacheln, thumbs, spalten = {}, {}, {}, {}, []
 
     def fertig(j):
         art, nr, idx, meta = auftraege[j]
@@ -221,11 +232,13 @@ def zeichne_stueck(video, ordner, stueck, versatz, anzahl, fps, auftraege, einze
             if not nutzer[q]:
                 gehalten.pop(q, None)
 
-    g, letztes = versatz, None
-    for block in _grosse_bilder(video, stueck):
-        spalten.append(block[:, :, block.shape[2] // 2].copy())
-        for bild in block:
-            letztes = bild
+    g, letztes, letztes_gross = versatz, None, None
+    for block, gross_block, breite, hoehe in _grosse_bilder(video, stueck):
+        for bild, gross in zip(block, gross_block):
+            letztes, letztes_gross = bild, gross
+            spalten.append(gesamtbild.spalte(gross))
+            if g in kacheln:
+                fertige_kacheln[g] = gesamtbild.kachel(gross, breite, hoehe)
             if g in nutzer and nutzer[g]:
                 gehalten[g] = bild.copy()
             if g in einzeln:
@@ -244,9 +257,12 @@ def zeichne_stueck(video, ordner, stueck, versatz, anzahl, fps, auftraege, einze
     for q in einzeln:
         if q >= g and letztes is not None:
             zurueck[q] = letztes.copy()
+    for q in kacheln:
+        if q >= g and letztes is not None:
+            fertige_kacheln[q] = gesamtbild.kachel(letztes_gross, breite, hoehe)
     if spalten_datei and spalten:
-        np.save(spalten_datei, np.concatenate(spalten)[:anzahl])
-    return thumbs, zurueck
+        np.save(spalten_datei, np.stack(spalten[:anzahl]))
+    return thumbs, zurueck, fertige_kacheln
 
 
 # ----------------------------------------------------------------------------
@@ -437,6 +453,9 @@ class Analyse:
         thumb_hoehe = THUMB_HOEHE if thumbs_gesamt > THUMBS_GROSS else None
         dauer = self.n / self.fps
         kacheln = gesamtbild.kachel_nummern(dauer, self.fps, self.n)
+        kacheln_je = [[] for _ in self.plan]
+        for q in kacheln:
+            kacheln_je[teil_von(q)].append(q)
 
         eigene = [[] for _ in self.plan]
         einzeln = [set() for _ in self.plan]
@@ -449,20 +468,19 @@ class Analyse:
                 quer.append(auftrag)
                 for q in auftrag[2]:
                     einzeln[teil_von(q)].add(q)
-        for q in kacheln:
-            einzeln[teil_von(q)].add(q)
 
         self.cache.mkdir(parents=True, exist_ok=True)
         belegt = [k for k in range(len(self.plan)) if self.anzahlen[k]]
         spalten = [str(self.cache / ("spalten_%03d.npy" % k)) for k in range(len(self.plan))]
         ergebnisse = self._verteile(zeichne_stueck, [
             (self.video, self.ordner, self.plan[k], self.versaetze[k], self.anzahlen[k], self.fps, eigene[k],
-             sorted(einzeln[k]), thumb_hoehe, spalten[k]) for k in belegt])
+             sorted(einzeln[k]), kacheln_je[k], thumb_hoehe, spalten[k]) for k in belegt])
 
-        thumbs, bilder = {}, {}
-        for eigene_thumbs, zurueck in ergebnisse:
+        thumbs, bilder, gross = {}, {}, {}
+        for eigene_thumbs, zurueck, fertige_kacheln in ergebnisse:
             thumbs.update(eigene_thumbs)
             bilder.update(zurueck)
+            gross.update(fertige_kacheln)
         for art, nr, idx, meta in quer:
             fr = [bilder[q] for q in idx]
             if art == "thumb":
@@ -472,7 +490,7 @@ class Analyse:
         try:
             gesamtbild.speichere_uebersicht(self.video, self.ordner, self.fps,
                                             np.concatenate([np.load(spalten[k]) for k in belegt]),
-                                            {q: bilder[q] for q in kacheln if q in bilder})
+                                            {q: gross[q] for q in kacheln if q in gross})
         except (OSError, ValueError) as e:
             print("Hinweis: Uebersichtsdaten nicht gespeichert: %s" % e)     # gesamtbild.py decodes again
         return thumbs

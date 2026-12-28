@@ -81,6 +81,7 @@ jobs:
           python tests/test_stuecke.py
           python tests/test_motion_lang.py
           python tests/test_bildanalyse.py
+          python tests/test_uebersicht_scharf.py
           python tests/test_ui.py
           python tests/test_gesamtbild.py
           python tests/test_bewegungsbild.py
