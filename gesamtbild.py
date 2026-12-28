@@ -11,6 +11,9 @@ Usage:  python gesamtbild.py <video> <output-folder> [--tiles N]
 import json
 import os
 import sys
+import tempfile
+import zipfile
+import zlib
 
 import cv2
 import numpy as np
@@ -82,20 +85,33 @@ def speichere_uebersicht(video, ordner, fps, spalten, kacheln):
     pfad = _uebersicht_datei(ordner)
     os.makedirs(os.path.dirname(pfad), exist_ok=True)
     nummern = sorted(kacheln)
-    np.savez(pfad, kennung=stuecke.datei_kennung(str(video)), fps=fps, spalten=spalten,
-             nummern=np.array(nummern, dtype=int), bilder=np.stack([kacheln[k] for k in nummern]))
+    nummer, temp = tempfile.mkstemp(dir=os.path.dirname(pfad), suffix=".tmp")
+    try:        # in one step: an interrupted run leaves no half file behind
+        with os.fdopen(nummer, "wb") as datei:
+            np.savez(datei, kennung=stuecke.datei_kennung(str(video)), fps=fps, spalten=spalten,
+                     nummern=np.array(nummern, dtype=int), bilder=np.stack([kacheln[k] for k in nummern]))
+        os.replace(temp, pfad)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
 
 
 def _lade_uebersicht(video, ordner, kacheln, kachel_breite):
     """(fps, columns, {number: tile frame}) left by the analysis of this very file, else None. Used once."""
     pfad = _uebersicht_datei(ordner)
     try:
-        with np.load(pfad) as d:
+        with open(pfad, "rb") as datei, np.load(datei) as d:   # np.load(path) leaks the handle if damaged
             if str(d["kennung"]) != stuecke.datei_kennung(str(video)):
                 return None
             fps, spalten = float(d["fps"]), d["spalten"]
             bilder = dict(zip(d["nummern"].tolist(), d["bilder"]))
-    except (OSError, ValueError, KeyError):
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+        try:
+            os.remove(pfad)         # damaged: the video is decoded again
+        except OSError:
+            pass
         return None
     if not all(k in bilder and bilder[k].shape[1] >= kachel_breite
                for k in kachel_nummern(len(spalten) / fps, fps, len(spalten), kacheln)):

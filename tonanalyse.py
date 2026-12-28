@@ -250,10 +250,26 @@ def haupt_sprache(woerter):
 
 
 # ---------------------------------------------------------------- Sound classes
-def klassen_modell_da():
-    """True if the CLAP model of geraeusche.py is already on disk: the analysis never downloads it."""
+def _klassen_modell_ordner():
     import klang
-    return os.path.isdir(os.path.join(klang.HF_CACHE, "models--" + klang.MODELL.replace("/", "--")))
+    return os.path.join(klang.HF_CACHE, "models--" + klang.MODELL.replace("/", "--"))
+
+
+def klassen_modell_da():
+    """True if the CLAP model of geraeusche.py is completely on disk: the analysis never downloads it."""
+    snapshots = os.path.join(_klassen_modell_ordner(), "snapshots")
+    for stand in os.listdir(snapshots) if os.path.isdir(snapshots) else []:
+        def da(*namen):
+            return all(os.path.isfile(os.path.join(snapshots, stand, n)) for n in namen)
+        if (da("config.json", "preprocessor_config.json") and (da("pytorch_model.bin") or da("model.safetensors"))
+                and (da("tokenizer.json") or da("vocab.json", "merges.txt"))):
+            return True
+    return False
+
+
+def klassen_modell_unvollstaendig():
+    """True if a download of the model was started but files are missing."""
+    return os.path.isdir(_klassen_modell_ordner()) and not klassen_modell_da()
 
 
 class _Nebenher:
@@ -283,7 +299,7 @@ def geraeusch_fenster(wav):
         import geraeusche
         import klang
         try:
-            ergebnis = geraeusche.fenster(wav)
+            ergebnis = geraeusche.fenster(wav, nur_lokal=True)
         finally:
             klang._MODELL.clear()
         if ergebnis is None:

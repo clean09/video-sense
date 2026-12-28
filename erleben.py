@@ -1259,9 +1259,10 @@ def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehl
     import bericht_lang
     import kapitel
     import zeitliste
-    from tonanalyse import klassen_modell_da
+    from tonanalyse import klassen_modell_da, klassen_modell_unvollstaendig
     counts, kinds = None, set()
-    sounds = "off" if a.ohne_klang else "failed" if klassen_modell_da() else "missing"
+    sounds = ("off" if a.ohne_klang else "failed" if klassen_modell_da() else
+              "incomplete" if klassen_modell_unvollstaendig() else "missing")
     try:
         events, short, chapters = zeitliste.write(ordner, motion=motion, text=text, shapes=list(VERBORGEN_INFO))
         counts = (len(events) + 2, len(short) + 2)
@@ -1369,6 +1370,7 @@ def _messen(a, video, ordner, t0, stempel=None):
     text recognition missing)."""
     from anker import analysiere, VideoZuLang, AUSFAELLE
     import kapitel
+    import stuecke
     fertig = [] if stempel is None or a.fresh else lies_stand(ordner, stempel)
     anker = _gespeichert(ordner, "anker.json") if "anker" in fertig else None
     wieder = anker is not None
@@ -1379,7 +1381,7 @@ def _messen(a, video, ordner, t0, stempel=None):
         (ordner / STAND_DATEI).unlink(missing_ok=True)
         fertig = []
     if a.fresh:         # also the sound and the sections an interrupted run left behind
-        shutil.rmtree(ordner / "stuecke", ignore_errors=True)
+        stuecke.raeume(ordner / "stuecke")
     fortschritt("Messe Schnitte, Bewegung, Farbe und Ton ...")
     try:
         anker = anker if wieder else analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,

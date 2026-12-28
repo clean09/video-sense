@@ -183,6 +183,7 @@ def not_measured(anker, state):
                      "no other noises (shots, applause, cars)" if anker.get("geraeusche") is not None
                      else "- Sound classes (speech, singing, music, silence): not measured%s" % {
                          "off": " (--no-listening)", "missing": " (the sound model is not installed)",
+                         "incomplete": " (model incomplete)",
                          "failed": " (the analysis failed)"}.get(state.get("sounds"), ""))
         lines.append("- Speech: one small model, names and quiet or overlapping voices are often wrong; songs in a "
                      "video with dialogue are mostly not written down. Who speaks: not measured")

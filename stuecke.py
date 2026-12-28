@@ -7,8 +7,12 @@ has some context on both sides. File identity for the cache: datei_kennung().
 import hashlib
 import json
 import math
+import multiprocessing
 import os
+import re
+import stat
 import tempfile
+import threading
 from collections import namedtuple
 from pathlib import Path
 
@@ -41,6 +45,53 @@ def plan(dauer, fps, max_bilder=MAX_BILDER, rand_s=RAND_S, laenge_s=LAENGE_S):
     grenzen = [round(dauer * k / anzahl, 3) for k in range(anzahl)] + [dauer]
     return [Stueck(k, a, b, max(0.0, a - rand_s), min(dauer, b + rand_s), k == anzahl - 1)
             for k, (a, b) in enumerate(zip(grenzen, grenzen[1:]))]
+
+
+# What Video Sense itself writes into <output>/stuecke/: section results (schluessel()), sound of an
+# interrupted run (anker.py), pixel columns (bildanalyse.py), overview data (gesamtbild.py), temp files.
+EIGEN = re.compile(r"\d{3,}_[0-9a-f]{20}\.json|ton_.*\.json|spalten_\d+\.npy|uebersicht\.npz|tmp.*\.tmp")
+
+
+def ist_link(pfad):
+    """True for a symbolic link and for a Windows junction (os.path.islink() misses those)."""
+    try:
+        s = os.lstat(pfad)
+    except OSError:
+        return False
+    return stat.S_ISLNK(s.st_mode) or (
+        getattr(s, "st_reparse_tag", 0) in (getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1),
+                                            getattr(stat, "IO_REPARSE_TAG_SYMLINK", -1)))
+
+
+def raeume(ordner):
+    """Removes our own files from the section cache `ordner` and the folder itself if nothing is left.
+    With --output it can be a folder of the user: other files stay, and a link is never followed."""
+    ordner = Path(ordner)
+    if ist_link(ordner) or not ordner.is_dir():
+        return
+    for datei in ordner.iterdir():
+        if EIGEN.fullmatch(datei.name) and datei.is_file():
+            try:
+                datei.unlink()
+            except OSError:
+                pass
+    try:
+        ordner.rmdir()
+    except OSError:
+        pass
+
+
+def beende_mit_eltern():
+    """initializer of a process pool: the worker ends when its parent does, also if that one is killed."""
+    eltern = multiprocessing.parent_process()
+    if eltern is None:
+        return
+
+    def warte():
+        eltern.join()
+        os._exit(1)
+
+    threading.Thread(target=warte, daemon=True).start()
 
 
 def datei_kennung(pfad):

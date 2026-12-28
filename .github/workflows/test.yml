@@ -72,6 +72,8 @@ jobs:
           python tests/test_musik.py
           python tests/test_tonanalyse.py
           python tests/test_langreste.py
+          python tests/test_fremde_dateien.py
+          python tests/test_waisen.py
           python tests/test_geraeusche.py
           python tests/test_gesang.py
           python tests/test_zeit.py

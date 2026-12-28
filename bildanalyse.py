@@ -57,6 +57,7 @@ def abschnitte(dauer):
 
 
 def _arbeiter_start():
+    stuecke.beende_mit_eltern()
     cv2.setNumThreads(1)        # one section per process: more threads would only compete
 
 
