@@ -43,7 +43,7 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
     letztes = int(bis * fps) if bis is not None else n - 1
     if n > 0:
         letztes = min(n - 1, letztes)
-    schritt = max(1, (letztes - erstes) // max_paare)
+    schritt = max(1, (letztes - erstes + max_paare - 1) // max_paare)
 
     stand = {"pos": None, "nr": None, "bild": None}
     zum_bild(cap, erstes)
@@ -75,7 +75,7 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
         return grau
 
     summe, betrag, paare, einzeln = None, None, 0, []
-    for i in range(erstes, letztes - 1, schritt):
+    for i in range(erstes, letztes, schritt):
         a, b = lies(i), lies(i + 1)
         if a is None or b is None:
             break

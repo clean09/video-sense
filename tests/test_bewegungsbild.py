@@ -8,6 +8,8 @@ Aufruf: python tests/test_bewegungsbild.py     -> schreibt tests/aus_bb/uebersic
 """
 import os
 import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -99,7 +101,46 @@ MUSTER = {
 }
 
 
+def test_frame_pairs():
+    def check(count, expected, von=0, bis=None, limit=240):
+        # One frame per second. Exhausting the iterator catches reads beyond bis or EOF.
+        end = count if bis is None else min(count, bis + 1)
+        frames = iter(range(end))
+        cap = Mock()
+        cap.get.return_value = 0  # Seek by grabbing frames.
+        cap.grab.side_effect = lambda: next(frames) >= 0
+
+        def read():
+            i = next(frames)
+            frame = np.full((32, 32, 3), i % 256, np.uint8)
+            x = 8 + i % 8
+            frame[12:20, x:x + 8] = 255 - i % 256
+            return True, frame
+
+        cap.read.side_effect = read
+        with TemporaryDirectory() as folder, \
+                patch("bewegungsbild.oeffne_video", return_value=(cap, 1, count)), \
+                patch("cv2.calcOpticalFlowFarneback", wraps=cv2.calcOpticalFlowFarneback) as flow:
+            result = bewegungsbild("synthetic", folder, von=von, bis=bis, max_paare=limit)
+        assert flow.call_count == len(expected), (count, flow.call_count, len(expected))
+        for call, i in zip(flow.call_args_list, expected):
+            a, b = call.args[:2]
+            assert (a[0, 0], b[0, 0]) == (i % 256, (i + 1) % 256)
+        if expected:
+            assert result["paare"] == len(expected)
+        else:
+            assert result is None
+
+    check(480, range(0, 479, 2))
+    check(3, [0, 1])
+    check(2, [0])
+    check(10, [2, 3, 4], von=2, bis=5)
+    check(10, [2, 5], von=2, bis=7, limit=2)
+    check(1, [])
+
+
 def main():
+    test_frame_pairs()
     os.makedirs(AUS, exist_ok=True)
     rng = np.random.default_rng(7)
     faelle = [(f, "gegenlaeufig") for f in ("kreis", "ring", "stern", "pfeil", "katze", "linien", "nichts")]
