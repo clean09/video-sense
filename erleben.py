@@ -676,7 +676,7 @@ def cache_optionen(a):
             "motion": not a.ohne_motion, "hidden": not a.ohne_verborgen, "text": not a.ohne_text}
 
 
-def lies_cache(ordner, kennung, optionen, version):
+def lies_cache(ordner, kennung, optionen, version, textbudget=None):
     """The stored fingerprint if the folder holds a complete result for exactly this
     video, these options and this code, else None."""
     try:
@@ -694,6 +694,10 @@ def lies_cache(ordner, kennung, optionen, version):
         import textbild
         if textbild.load_engine() is not None:
             return None
+    if c.get("text_coarse") and textbudget != c.get("text_budget"):
+        # Text read under a time budget: only the same or a tighter budget may reuse it.
+        if textbudget is None or not 0 < textbudget <= (c.get("text_budget") or 0):
+            return None
     noetig = ["anker.json", "zeitachse.png"] + (["motion.json"] if optionen["motion"] else [])
     if optionen.get("text") and not c.get("text_missing"):
         noetig += ["text.json", "text.md"]
@@ -702,9 +706,11 @@ def lies_cache(ordner, kennung, optionen, version):
     return c
 
 
-def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False, ohne_texterkennung=False):
+def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False, ohne_texterkennung=False,
+                   text_grob=False, textbudget=None):
     daten = {"schema": CACHE_SCHEMA, "video": kennung, "options": optionen, "code": version,
              "listening_missing": ohne_hoermodell, "text_missing": ohne_texterkennung,
+             "text_coarse": text_grob, "text_budget": textbudget,
              "hidden": list(VERBORGEN), "hidden_hits": list(VERBORGEN_TREFFER), "hidden_info": list(VERBORGEN_INFO)}
     try:
         (Path(ordner) / CACHE_DATEI).write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1199,6 +1205,13 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
     return ordner / "bericht.md"
 
 
+def _budget(wert):
+    zahl = float(wert)
+    if not zahl >= 0:
+        raise argparse.ArgumentTypeError("must be 0 (no limit) or positive")
+    return zahl
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("quelle", metavar="VIDEO", help="video file or URL")
@@ -1215,6 +1228,8 @@ def parse_args(argv=None):
                    help="skip beat timing and frame cadence (motion.py)")
     p.add_argument("--ohne-text", "--no-text", dest="ohne_text", action="store_true",
                    help="skip reading on-screen text (textbild.py, needs requirements-ocr.txt)")
+    p.add_argument("--text-budget", type=_budget, metavar="SECONDS",
+                   help="time reading on-screen text may take (0: no limit; default: see textbild.py)")
     p.add_argument("--nur-anker", "--measure-only", action="store_true", help="measure without the video model")
     p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
                    help="analyse videos longer than 15 minutes anyway (needs a lot of memory)")
@@ -1302,7 +1317,7 @@ def _messen(a, video, ordner, t0):
         t1 = time.time()
         try:
             import textbild
-            text = textbild.textbild(str(video), str(ordner))
+            text = textbild.textbild(str(video), str(ordner), budget_s=a.text_budget)
             if text is None:
                 ohne_texterkennung = True      # optional: keep the result until RapidOCR is installed
                 print("Note: on-screen text not read, it needs RapidOCR (optional): " + textbild.INSTALL)
@@ -1350,7 +1365,7 @@ def main():
     angaben_uebernehmen(ordner, video_kennung(a.quelle, video), song, eigener_ordner)
 
     kennung, optionen, version = inhalt_kennung(a.quelle, video), cache_optionen(a), code_version()
-    cache = None if a.fresh else lies_cache(ordner, kennung, optionen, version)
+    cache = None if a.fresh else lies_cache(ordner, kennung, optionen, version, a.text_budget)
     if cache:
         print(f"cache: reused {ordner}")
         anker = json.loads((ordner / "anker.json").read_text(encoding="utf-8"))
@@ -1372,7 +1387,9 @@ def main():
         if ausfaelle:
             print(f"Note: result not cached, the next run measures again. Failed: {', '.join(ausfaelle)}")
         else:
-            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell, ohne_texterkennung)
+            grob = bool(text and (text.get("coarse") or text.get("small_print_every_s")))
+            schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell, ohne_texterkennung,
+                           grob, a.text_budget)
 
     strom = None
     if not a.nur_anker:

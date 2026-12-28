@@ -53,6 +53,11 @@ MAX_EVERY = 30.0
 SMALL_EVERY = 2.0
 # Share of the budget for reading; the rest is left for the proof pictures.
 SAMPLING_SHARE = 0.75
+# Should the reading share run out early, the rest of the video is spread evenly over this share
+# of the budget (taken from the proof pictures) instead of being sampled every MAX_EVERY seconds.
+OVERRUN_SHARE = 0.1
+# Frames detected at the same time. Each needs about 100 MB while it runs (measured, 12 cores).
+DETECT_AT_ONCE = 2
 # Samples before the speed of this machine is trusted.
 PACE_AFTER = 60
 # Further apart than this, "fades in" and "at once" cannot be told from the samples.
@@ -101,14 +106,36 @@ def parallel_plan(cores):
     return min(6, cores // 2), 2
 
 
+def stop_spinning(stage):
+    """Threads of one engine must not busy-wait while the other engines need the cores.
+
+    RapidOCR has no setting for it, so the session is opened again. Only speed is at stake:
+    with another version of RapidOCR the session simply stays as it is.
+    """
+    try:
+        from onnxruntime import InferenceSession
+        session = stage.session.session
+        options = session.get_session_options()
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        stage.session.session = InferenceSession(session._model_path, options,
+                                                 providers=session.get_providers())
+    except (ImportError, AttributeError):
+        pass
+
+
 class Engines:
     """One engine for detecting and one for recognising, each used by many threads at once.
 
     Two, because RapidOCR keeps the settings of a call on the object itself.
     """
 
-    def __init__(self, threads):
-        self.det, self.rec = load_engine(threads), load_engine(threads)
+    def __init__(self, threads, det_threads):
+        self.det, self.rec = load_engine(det_threads), load_engine(threads)
+        for engine, load, stage in ((self.det, "_load_det_model", "text_det"),
+                                    (self.rec, "_load_rec_model", "text_rec")):
+            if hasattr(engine, load):
+                getattr(engine, load)()
+                stop_spinning(getattr(engine, stage))
 
     def __call__(self, image, **kwargs):
         return (self.det if kwargs.get("use_det", True) else self.rec)(image, **kwargs)
@@ -388,13 +415,12 @@ def video_length(cap, video_fps):
     return frames / video_fps if 0 < frames < 1e9 else 0.0
 
 
-def pace(step, elapsed, samples, left_s, budget_s):
+def pace(step, elapsed, samples, left_s, budget_s, length_s):
     """Seconds between two samples so that the rest of the video fits into the budget."""
     if samples < PACE_AFTER or left_s <= 0:
         return step
-    left_budget = budget_s * SAMPLING_SHARE - elapsed
-    if left_budget <= 0:
-        return max(step, MAX_EVERY)
+    left_budget = max(budget_s * SAMPLING_SHARE - elapsed,
+                      budget_s * OVERRUN_SHARE * left_s / max(length_s, left_s))
     needed = elapsed / samples * left_s / left_budget
     return min(max(step, needed), max(step, MAX_EVERY))
 
@@ -442,7 +468,10 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=None, coarse=None
     gap, waiting = max(1, round(FLOW_GAP * video_fps)), None
     index, calls, time, next_sample, last_read = 0, 0, -1.0, 0.0, -1e9
     # Frames that are being detected but not yet put together, oldest first.
-    queue, ahead = deque(), 2 * workers
+    detectors = min(DETECT_AT_ONCE, workers)
+    queue, ahead = deque(), 2 * detectors
+    # Times of the frames with lettering small enough for the tiles.
+    small_times = []
 
     def finish(item):
         nonlocal detections, small_found, small_known
@@ -450,13 +479,15 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=None, coarse=None
             small_found, small_known = [], False
         if item["found"] is not None:
             boxes, tiles, small = item["found"].result()
+            if small:
+                small_times.append(item["time"])
             detections = recognise(engine, item["frame"], cache,
                                    boxes=[] if boxes is None else boxes,
                                    readers=readers)
             if small and tiles is None and not small_known:
                 # New shot or small print just appeared: nothing to keep, read the tiles now.
-                tiles = list(readers.map(lambda t: detect(engine, t[2]),
-                                         cut_tiles(item["original"])))
+                tiles = list(pool.map(lambda t: detect(engine, t[2]),
+                                      cut_tiles(item["original"])))
             if tiles is not None:
                 small_found = small_print(engine, item["original"], tile_caches, detections,
                                           boxes=[[] if t is None else t for t in tiles],
@@ -476,7 +507,7 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=None, coarse=None
 
     # Detecting runs ahead of the decoding; the lines of one frame are recognised side by side.
     # A single worker does both in turn: one engine must not do two things at once.
-    with ThreadPoolExecutor(max_workers=workers) as pool, \
+    with ThreadPoolExecutor(max_workers=detectors) as pool, \
             ThreadPoolExecutor(max_workers=workers) as others:
         readers = pool if workers == 1 else others
         while cap.grab():
@@ -509,7 +540,7 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=None, coarse=None
                 continue
             if budget_s:
                 step = pace(wanted, clock.monotonic() - started, len(samples), length - time,
-                            budget_s)
+                            budget_s, length)
                 note_step(coarse, time, step, wanted)
                 if step > wanted * 1.01 and not small_every:
                     small_every = SMALL_EVERY
@@ -547,6 +578,8 @@ def sample_video(video, engine, fps, cuts, workers=1, budget_s=None, coarse=None
     if not samples:
         raise ValueError(f"no frames in video: {video}")
     end = time + 1.0 / video_fps
+    if thinned and not any(t >= thinned[0] - 0.05 for t in small_times):
+        thinned.clear()  # no small print from then on: nothing was read less often
     for part in coarse:
         part["end"] = min(part["end"], round(end, 1))
     return samples, end, calls
@@ -952,7 +985,7 @@ def position(box):
 
 
 def reading_note(data, ranges=6):
-    """One sentence on what a long video was not read at, or "" if it was read like any other."""
+    """One sentence on what the time budget left unread, or "" if everything was read."""
     def clock_time(seconds):
         minutes, seconds = divmod(int(round(seconds)), 60)
         hours, minutes = divmod(minutes, 60)
@@ -961,18 +994,25 @@ def reading_note(data, ranges=6):
     parts = []
     coarse = data.get("coarse") or []
     if coarse:
-        widest = sorted(sorted(coarse, key=lambda c: c["start"] - c["end"])[:ranges],
-                        key=lambda c: c["start"])
+        by_length = sorted(coarse, key=lambda c: c["start"] - c["end"])
+        widest = sorted(by_length[:ranges], key=lambda c: c["start"])
+        rest = by_length[ranges:]
         named = ", ".join(f"{clock_time(c['start'])}-{clock_time(c['end'])} every "
                           f"{c['every_s']:g} s" for c in widest)
-        more = f" and {len(coarse) - ranges} shorter ranges" if len(coarse) > ranges else ""
+        more = ""
+        if rest:
+            low, high = min(c["every_s"] for c in rest), max(c["every_s"] for c in rest)
+            steps = f"{low:g} s" if low == high else f"{low:g}-{high:g} s"
+            more = (f" and {len(rest)} shorter range{'s' if len(rest) > 1 else ''} between "
+                    f"{clock_time(min(c['start'] for c in rest))} and "
+                    f"{clock_time(max(c['end'] for c in rest))} (every {steps})")
         parts.append(f"sampled further apart in {named}{more}, so text shown for less than that "
                      "step can be missing there")
     if data.get("small_print_every_s"):
         since = clock_time(data.get("small_print_thinned_from_s", 0))
         parts.append(f"small print read only every {data['small_print_every_s']:g} s "
                      f"from {since} on")
-    return f"Long video, text was not read continuously: {'; '.join(parts)}." if parts else ""
+    return f"Time budget reached, text was not read continuously: {'; '.join(parts)}." if parts else ""
 
 
 def markdown(data):
@@ -1026,12 +1066,15 @@ def textbild(video, outdir, fps=3.0, engine=None, budget_s=None):
     """
     if not fps > 0:
         raise ValueError("fps must be positive")
+    if budget_s is not None and not budget_s >= 0:
+        raise ValueError("budget must be 0 (no limit) or positive")
     workers = 1
     if engine is None:
         if load_engine() is None:          # RapidOCR is missing
             return None
-        workers, threads = parallel_plan(os.cpu_count() or 1)
-        engine = Engines(threads)
+        cores = os.cpu_count() or 1
+        workers, threads = parallel_plan(cores)
+        engine = Engines(threads, threads if workers == 1 else min(8, cores // DETECT_AT_ONCE))
     outdir = Path(outdir)
     cuts = read_cuts(outdir)
     coarse, thinned = [], []
@@ -1066,6 +1109,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.fps > 0:
         parser.error("--fps must be positive")
+    if args.budget is not None and not args.budget >= 0:
+        parser.error("--budget must be 0 (no limit) or positive")
     try:
         data = textbild(args.video, args.outdir, args.fps, budget_s=args.budget)
     except ValueError as error:

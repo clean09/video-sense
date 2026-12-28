@@ -111,6 +111,10 @@ def pruefe_kleindruck(t):
             samples, n, _ = lesen(video, schnitte, workers=workers)
             fehlt = [round(z, 2) for z, f in samples if not f]
             pruefe(not fehlt and 7 <= n <= 14, f"nach Schnitten fehlt die Zeile: {fehlt}, {n}")
+        ohne = str(Path(t) / "ohne-klein.mp4")
+        kleines_video(ohne, lambda k: False)
+        samples, n, ab = lesen(ohne)
+        pruefe(not ab, f"ohne Kleindruck kein Hinweis: {ab}")
         spaet = str(Path(t) / "spaet.mp4")
         kleines_video(spaet, lambda k: k >= 33)
         samples = lesen(spaet)[0]
@@ -133,12 +137,15 @@ def pruefe_tempo():
     pruefe(textbild.parallel_plan(2) == (1, 2), "2 Kerne: ein Leser")
     pruefe(textbild.parallel_plan(12) == (6, 2), "12 Kerne: 6 Leser mit 2 Faeden")
     n, m = textbild.PACE_AFTER, textbild.MAX_EVERY
-    pruefe(textbild.pace(1.0, 50.0, n - 1, 1000, 300) == 1.0, "erst messen, dann bremsen")
-    pruefe(textbild.pace(1.0, 10.0, 200, 1000, 300) == 1.0, "genug Zeit: nichts aendern")
+    pruefe(textbild.pace(1.0, 50.0, n - 1, 1000, 300, 1000) == 1.0, "erst messen, dann bremsen")
+    pruefe(textbild.pace(1.0, 10.0, 200, 1000, 300, 1000) == 1.0, "genug Zeit: nichts aendern")
     # 200 samples in 100 s are 0.5 s each; 1000 s of video, 125 s left -> 4 s apart.
-    pruefe(abs(textbild.pace(1.0, 100.0, 200, 1000, 300) - 4.0) < 1e-9, "Abstand aus Tempo")
-    pruefe(textbild.pace(1.0, 400.0, 200, 1000, 300) == m, "Budget weg: groesster Abstand")
-    pruefe(textbild.pace(40.0, 400.0, 200, 1000, 300) == 40.0, "nie dichter als verlangt")
+    pruefe(abs(textbild.pace(1.0, 100.0, 200, 1000, 300, 2000) - 4.0) < 1e-9, "Abstand aus Tempo")
+    # Reading share used up: the same spacing for all of the rest, not MAX_EVERY at once.
+    rest = [textbild.pace(1.0, 100.0, 1000, links, 100, 1000) for links in (400, 200, 50)]
+    pruefe(all(abs(r - 10.0) < 1e-9 for r in rest), f"Anteil weg: gleichmaessig: {rest}")
+    pruefe(textbild.pace(1.0, 400.0, 200, 1000, 300, 1000) == m, "viel zu langsam: groesster Abstand")
+    pruefe(textbild.pace(40.0, 400.0, 200, 1000, 300, 1000) == 40.0, "nie dichter als verlangt")
     grob = []
     textbild.note_step(grob, 10.0, 0.33, 0.33)
     for t in (100.0, 102.0, 104.0):
@@ -148,6 +155,44 @@ def pruefe_tempo():
                     {"start": 106.0, "end": 114.0, "every_s": 8.0}], f"Bereiche: {grob}")
     satz = textbild.reading_note({"coarse": grob})
     pruefe("1:40-1:46 every 2 s" in satz and "1:46-1:54 every 8 s" in satz, satz)
+    viele = [{"start": 100.0 * k, "end": 100.0 * k + (50 if k < 6 else 10), "every_s": 2.0 + (k == 7)}
+             for k in range(8)]
+    satz = textbild.reading_note({"coarse": viele})
+    pruefe("and 2 shorter ranges between 10:00 and 11:50 (every 2-3 s)" in satz, satz)
+
+
+def pruefe_schalter():
+    """--budget / --text-budget, and a coarse result in the cache."""
+    for wert in ("-1", "nan"):
+        for aufruf in (lambda: textbild.main(["v.mp4", "aus", "--budget", wert]),
+                       lambda: erleben.parse_args(["v.mp4", "--text-budget", wert])):
+            try:
+                aufruf()
+                pruefe(False, f"{wert} angenommen")
+            except SystemExit as e:
+                pruefe(e.code == 2, f"{wert}: {e.code}")
+    try:
+        textbild.textbild("v.mp4", "aus", budget_s=-1)
+        pruefe(False, "textbild() nimmt -1")
+    except ValueError:
+        pruefe(True, "")
+    pruefe(erleben.parse_args(["v.mp4", "--text-budget", "0"]).text_budget == 0, "--text-budget 0")
+
+    with tempfile.TemporaryDirectory() as t:
+        for name in ("anker.json", "zeitachse.png", "text.json", "text.md"):
+            (Path(t) / name).write_text("{}", encoding="utf-8")
+        optionen = {"motion": False, "text": True}
+
+        def treffer(grob, damals, jetzt):
+            erleben.schreibe_cache(t, "k", optionen, "v", text_grob=grob, textbudget=damals)
+            return erleben.lies_cache(t, "k", optionen, "v", jetzt) is not None
+
+        pruefe(all(treffer(False, None, b) for b in (None, 0, 5)), "vollstaendig: immer wiederverwenden")
+        pruefe(treffer(True, None, None) and treffer(True, 600, 600) and treffer(True, 600, 300),
+               "grob: gleiches oder engeres Budget")
+        pruefe(not any(treffer(True, damals, jetzt) for damals, jetzt in
+                       ((None, 0), (600, 0), (600, 1200), (600, None), (None, 600))),
+               "grob: ohne Grenze oder mehr Zeit liest neu")
 
 
 def pruefe_zeile():
@@ -174,6 +219,7 @@ def pruefe_zeile():
 
 def main():
     pruefe_tempo()
+    pruefe_schalter()
     pruefe_zeile()
     with tempfile.TemporaryDirectory() as t:
         video = str(Path(t) / "v.mp4")
@@ -211,8 +257,10 @@ def main():
             textbild.BUDGET_S = 1.0
             lang = textbild.textbild(video, Path(t) / "lang", engine=Ersatz(0.1))
             textbild.BUDGET_S = alt_budget
-            pruefe(lang.get("coarse") and lang.get("small_print_every_s") == textbild.SMALL_EVERY,
-                   "lang: Standard-Budget greift")
+            pruefe(lang.get("coarse") and "small_print_every_s" not in lang,
+                   "lang: Standard-Budget greift, ohne Kleindruck-Hinweis")
+            klein = str(Path(t) / "klein.mp4")
+            lang = textbild.textbild(klein, Path(t) / "lang-klein", engine=Ersatz(0.1), budget_s=1.0)
             satz = textbild.reading_note(lang)
             pruefe("small print read only every 2 s from 0:0" in satz, satz)
         finally:
