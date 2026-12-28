@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - `scripts/export.py --format edl`: write the scene cut list as a CMX3600 EDL (`schnitte.edl`) for Premiere Pro and DaVinci Resolve.
-- `run.py show <output folder> <time|from-to>` (`scripts/zeige.py`): pictures from the original video at a time or over a range, with the measured facts there.
+- `run.py show <output folder> <time|from-to>` (`scripts/zeige.py`): pictures from the original video at a time or over a range, with the measured facts there; `--text` reads the on-screen text there again.
 - `run.py batch` ends with one overview of all videos, `uebersicht.md` and `uebersicht.jpg` (`scripts/uebersicht.py`).
 - `run.py timeline <output folder>` (`zeitliste.py`): a searchable `timeline.tsv` of everything measured and a `timeline_kurz.tsv` outline of at most 300 lines, with chapters for videos from 10 minutes (`kapitel.py`).
 - `sammelbild.jpg`: the whole video in one picture of at most 1.2 MP, listed first under "Look at" in "At a glance".
