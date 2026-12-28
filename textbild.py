@@ -1,6 +1,6 @@
 """Read on-screen text (titles, burned-in subtitles, typography) and list it over time.
 
-    python textbild.py <video> <outdir> [--fps 3]
+    python textbild.py <video> <outdir> [--fps 3] [--budget 300]
 
 Writes text.json, text.md, proof pictures (text_belege/) and a contact sheet of them
 (text_uebersicht.jpg). Optional module: needs RapidOCR (requirements-ocr.txt).
@@ -14,7 +14,10 @@ import json
 import os
 import re
 import sys
-from collections import Counter
+import threading
+import time as clock
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -40,6 +43,19 @@ SMALL_TRIGGER, SMALL_HEIGHT, SMALL_MAX = 0.02, 0.009, 0.03
 # minutes), so the tiles are only read in frames with at most this many detected lines.
 SMALL_MAX_LINES = 10
 TILE_OVERLAP = 200
+# Reading may take BUDGET_S. When it would run over, the rest of the video is sampled further
+# apart (at least every MAX_EVERY seconds) and text.json says which ranges ("coarse"). Videos
+# longer than LONG_S also read their small print only every SMALL_EVERY seconds and keep the
+# lines found last in between: that alone is a third of the time on screen recordings.
+BUDGET_S = 300.0
+MAX_EVERY = 30.0
+LONG_S, SMALL_EVERY = 900.0, 2.0
+# Share of the budget for reading; the rest is left for the proof pictures.
+SAMPLING_SHARE = 0.75
+# Samples before the speed of this machine is trusted.
+PACE_AFTER = 60
+# Further apart than this, "fades in" and "at once" cannot be told from the samples.
+FINE_STEP = 0.5
 # text.md is meant to be read by a model; text.json always holds every event.
 MD_ROWS = 120
 LAYER_NOTE = ("Layer is a measured guess. Check the proof image: the box marks exactly where "
@@ -61,7 +77,7 @@ FLOW_MOVING = 1.2
 PERSPECTIVE = 7
 
 
-def load_engine():
+def load_engine(threads=None):
     """Return a RapidOCR engine, or None if the optional packages are missing."""
     try:
         import onnxruntime  # noqa: F401  (rapidocr does not depend on it itself)
@@ -73,8 +89,67 @@ def load_engine():
         # The default upscales the SHORT side to 736 px, which doubles the runtime.
         "Det.limit_type": "max",
         "Det.limit_side_len": OCR_SIDE,
-        "EngineConfig.onnxruntime.intra_op_num_threads": min(6, os.cpu_count() or 1),
+        "EngineConfig.onnxruntime.intra_op_num_threads": threads or min(6, os.cpu_count() or 1),
     })
+
+
+def parallel_plan(cores):
+    """(workers, threads of each): many narrow engines read far faster than one wide one."""
+    if cores < 4:
+        return 1, max(cores, 1)
+    return min(6, cores // 2), 2
+
+
+class Engines:
+    """One engine for detecting and one for recognising, each used by many threads at once.
+
+    Two, because RapidOCR keeps the settings of a call on the object itself.
+    """
+
+    def __init__(self, threads):
+        self.det, self.rec = load_engine(threads), load_engine(threads)
+
+    def __call__(self, image, **kwargs):
+        return (self.det if kwargs.get("use_det", True) else self.rec)(image, **kwargs)
+
+
+def detect(engine, frame):
+    return engine(frame, use_det=True, use_cls=False, use_rec=False).boxes
+
+
+def extent(quad, width, height):
+    """The upright rectangle (x0, y0, x1, y1) around a detected line, inside the frame."""
+    x0, y0 = np.clip(quad.min(axis=0), 0, (width, height)).astype(int)
+    x1, y1 = np.clip(np.ceil(quad.max(axis=0)), 0, (width, height)).astype(int)
+    return int(x0), int(y0), int(x1), int(y1)
+
+
+def cut_tiles(frame):
+    """Overlapping pieces of the full-resolution frame as (left, top, picture)."""
+    height, width = frame.shape[:2]
+    return [(left, top, frame[top:top + OCR_SIDE, left:left + OCR_SIDE])
+            for top in tile_starts(height) for left in tile_starts(width)]
+
+
+def detect_frame(engine, frame, original, read_tiles=True):
+    """All detecting one sample needs: (boxes, boxes of each tile or None, small print?).
+
+    original is the unshrunk frame, or None if the frame was not shrunk. The last value says
+    whether the frame shows lettering small enough to read the tiles.
+    """
+    boxes = detect(engine, frame)
+    if original is None or boxes is None:
+        return boxes, None, False
+    height, width = frame.shape[:2]
+    heights = []
+    for quad in np.float32(boxes):
+        _, y0, _, y1 = extent(quad, width, height)
+        heights.append((y1 - y0) / max(width, height))
+    if len(heights) > SMALL_MAX_LINES or not any(h < SMALL_TRIGGER for h in heights):
+        return boxes, None, False
+    if not read_tiles:
+        return boxes, None, True
+    return boxes, [detect(engine, tile) for _, _, tile in cut_tiles(original)], True
 
 
 def read_cuts(outdir):
@@ -215,29 +290,37 @@ def reuse(cache, gray, rect):
     return None
 
 
-def recognise(engine, frame, cache, min_height=MIN_HEIGHT, heights=None):
+def recognise(engine, frame, cache, min_height=MIN_HEIGHT, boxes=None,
+              readers=None):
     """All text lines of one frame as dicts with relative box [x0, y0, x1, y1].
 
     cache holds the lines of the frame read before; it is replaced in place. Recognition
     by far the slowest step, so unchanged lines are not recognised again.
-    min_height is relative to the long side; heights collects the height of every detected box.
+    min_height is relative to the long side; boxes are those of detect() if already there.
     """
     height, width = frame.shape[:2]
-    boxes = engine(frame, use_det=True, use_cls=False, use_rec=False).boxes
+    if boxes is None:
+        boxes = detect(engine, frame)
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    found, entries = [], []
+    lines = []
     for quad in [] if boxes is None else np.float32(boxes):
-        x0, y0 = np.clip(quad.min(axis=0), 0, (width, height)).astype(int)
-        x1, y1 = np.clip(np.ceil(quad.max(axis=0)), 0, (width, height)).astype(int)
-        if heights is not None:
-            heights.append(float(y1 - y0) / max(width, height))
+        x0, y0, x1, y1 = extent(quad, width, height)
         if x1 <= x0 or y1 <= y0 or y1 - y0 < min_height * max(width, height):
             continue
-        rect = (int(x0), int(y0), int(x1), int(y1))
-        entry = reuse(cache, gray, rect)
+        rect = (x0, y0, x1, y1)
+        entry, crop, reading = reuse(cache, gray, rect), None, None
         if entry is None:
             crop = crop_line(frame, quad)
-            result = engine(crop, use_det=False, use_cls=False, use_rec=True)
+            if readers:
+                reading = readers.submit(engine, crop, use_det=False, use_cls=False,
+                                         use_rec=True)
+        lines.append((quad, rect, entry, crop, reading))
+    found, entries = [], []
+    for quad, rect, entry, crop, reading in lines:
+        x0, y0, x1, y1 = rect
+        if entry is None:
+            result = (reading.result() if reading
+                      else engine(crop, use_det=False, use_cls=False, use_rec=True))
             read = result.txts is not None and len(result.txts) > 0
             entry = {"rect": rect, "patch": gray[y0:y1, x0:x1].copy(),
                      "text": " ".join(result.txts[0].split()) if read else "",
@@ -266,40 +349,72 @@ def tile_starts(length, size=OCR_SIDE, overlap=TILE_OVERLAP):
     return [round(i * (length - size) / (count - 1)) for i in range(count)]
 
 
-def small_print(engine, frame, caches, found):
+def small_print(engine, frame, caches, found, boxes=None,
+                readers=None):
     """Lines of the full-resolution frame that the shrunk picture did not give (small print).
 
-    caches holds one recognition cache per tile; found are the lines already read.
+    caches holds one recognition cache per tile; found are the lines already read, boxes the
+    detected boxes of each tile if already there.
     """
     height, width = frame.shape[:2]
     long_side = max(width, height)
     added = []
-    for top in tile_starts(height):
-        for left in tile_starts(width):
-            tile = frame[top:top + OCR_SIDE, left:left + OCR_SIDE]
-            th, tw = tile.shape[:2]
-            for d in recognise(engine, tile, caches.setdefault((left, top), []),
-                               min_height=SMALL_HEIGHT * long_side / max(tw, th)):
-                box = [(left + d["box"][0] * tw) / width, (top + d["box"][1] * th) / height,
-                       (left + d["box"][2] * tw) / width, (top + d["box"][3] * th) / height]
-                if (box[3] - box[1]) * height > SMALL_MAX * long_side:
-                    continue
-                d["quad"] = [[(left + x * tw) / width, (top + y * th) / height] for x, y in d["quad"]]
-                d["box"] = box
-                same = [o for o in found + added if overlap(o["box"], box) > 0.5]
-                if not same:
-                    added.append(d)
-                elif (all(o in added for o in same)
-                      and len(d["text"]) > max(len(o["text"]) for o in same)):
-                    # The same line cut by the edge of the neighbouring tile: keep the longer piece.
-                    added = [o for o in added if o not in same] + [d]
+    for n, (left, top, tile) in enumerate(cut_tiles(frame)):
+        th, tw = tile.shape[:2]
+        for d in recognise(engine, tile, caches.setdefault((left, top), []),
+                           min_height=SMALL_HEIGHT * long_side / max(tw, th),
+                           boxes=None if boxes is None else boxes[n],
+                           readers=readers):
+            box = [(left + d["box"][0] * tw) / width, (top + d["box"][1] * th) / height,
+                   (left + d["box"][2] * tw) / width, (top + d["box"][3] * th) / height]
+            if (box[3] - box[1]) * height > SMALL_MAX * long_side:
+                continue
+            d["quad"] = [[(left + x * tw) / width, (top + y * th) / height] for x, y in d["quad"]]
+            d["box"] = box
+            same = [o for o in found + added if overlap(o["box"], box) > 0.5]
+            if not same:
+                added.append(d)
+            elif (all(o in added for o in same)
+                  and len(d["text"]) > max(len(o["text"]) for o in same)):
+                # The same line cut by the edge of the neighbouring tile: keep the longer piece.
+                added = [o for o in added if o not in same] + [d]
     return added
 
 
-def sample_video(video, engine, fps, cuts):
+def video_length(cap, video_fps):
+    """Length in seconds as the container states it; 0 if it does not."""
+    frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    return frames / video_fps if 0 < frames < 1e9 else 0.0
+
+
+def pace(step, elapsed, samples, left_s, budget_s):
+    """Seconds between two samples so that the rest of the video fits into the budget."""
+    if samples < PACE_AFTER or left_s <= 0:
+        return step
+    left_budget = budget_s * SAMPLING_SHARE - elapsed
+    if left_budget <= 0:
+        return max(step, MAX_EVERY)
+    needed = elapsed / samples * left_s / left_budget
+    return min(max(step, needed), max(step, MAX_EVERY))
+
+
+def note_step(coarse, start, every, step):
+    """Keep the ranges of the video that are sampled further apart than asked for."""
+    if every <= step * 1.01:
+        return
+    last = coarse[-1] if coarse else None
+    if last and start - last["end"] <= 2 * every and 0.75 < every / last["every_s"] < 1.33:
+        last["end"] = round(start + every, 1)
+    else:
+        coarse.append({"start": round(start, 1), "end": round(start + every, 1),
+                       "every_s": round(every, 1)})
+
+
+def sample_video(video, engine, fps, cuts, workers=1, budget_s=0.0, coarse=None):
     """Read the video once, front to back. Returns (samples, duration, ocr_calls).
 
-    samples is a list of (time, detections).
+    samples is a list of (time, detections). coarse collects the ranges that were sampled
+    further apart than 1/fps because the budget ran short.
     """
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -307,63 +422,115 @@ def sample_video(video, engine, fps, cuts):
     video_fps = cap.get(cv2.CAP_PROP_FPS)
     if not 0 < video_fps < 1000:
         video_fps = 30.0
+    length = video_length(cap, video_fps)
+    small_every = SMALL_EVERY if budget_s and length > LONG_S else 0.0
+    small_found, small_time = [], -1e9
+    wanted = 1.0 / fps
+    step, started = wanted, clock.monotonic()
+    coarse = [] if coarse is None else coarse
     pending_cuts = list(cuts)
     samples, previous_small, detections, cache = [], None, [], []
     tile_caches = {}
     flow_engine = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
     gap, waiting = max(1, round(FLOW_GAP * video_fps)), None
-    index, calls, time, next_sample = 0, 0, -1.0, 0.0
-    while cap.grab():
-        stamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
-        # Some containers report no usable timestamps: fall back to the frame count.
-        time = stamp if stamp > time else max(index / video_fps, time + 1.0 / video_fps)
-        index += 1
-        half_frame = 0.5 / video_fps
-        due = time >= next_sample - half_frame
-        # One frame later than the cut, so that a blended cut frame is not the one read.
-        after_cut = False
-        while pending_cuts and time >= pending_cuts[0] + 1.0 / video_fps - half_frame:
-            pending_cuts.pop(0)
-            after_cut = True
-        if after_cut:
-            waiting = None  # no motion measurement across a cut
-        partner = waiting is not None and index >= waiting[0]
-        if not (due or after_cut or partner):
-            continue
-        ok, frame = cap.retrieve()
-        if not ok:
-            continue
-        if partner:
-            measure_motion(waiting[1], flow_picture(frame), waiting[2], flow_engine)
-            waiting = None
-        if not (due or after_cut):
-            continue
-        while next_sample - half_frame <= time:
-            next_sample += 1.0 / fps
-        original = frame
-        scale = min(1.0, OCR_SIDE / max(frame.shape[:2]))
-        if scale < 1.0:
-            frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None, fx=1 / 3, fy=1 / 3,
-                           interpolation=cv2.INTER_AREA)
-        if (previous_small is None or small.shape != previous_small.shape
-                or np.mean(cv2.absdiff(small, previous_small) > 24) >= UNCHANGED):
-            heights = []
-            detections = recognise(engine, frame, cache, heights=heights)
-            if (scale < 1.0 and len(heights) <= SMALL_MAX_LINES
-                    and any(h < SMALL_TRIGGER for h in heights)):
-                detections += small_print(engine, original, tile_caches, detections)
-            previous_small = small
-            calls += 1
-        thumb = cv2.resize(small, (32, 32), interpolation=cv2.INTER_AREA)
+    index, calls, time, next_sample, last_read = 0, 0, -1.0, 0.0, -1e9
+    # Frames that are being detected but not yet put together, oldest first.
+    queue, ahead = deque(), 2 * workers
+
+    def finish(item):
+        nonlocal detections, small_found
+        if item["found"] is not None:
+            boxes, tiles, small = item["found"].result()
+            detections = recognise(engine, item["frame"], cache,
+                                   boxes=[] if boxes is None else boxes,
+                                   readers=readers)
+            if tiles is not None:
+                small_found = small_print(engine, item["original"], tile_caches, detections,
+                                          boxes=[[] if t is None else t for t in tiles],
+                                          readers=readers)
+                detections = detections + small_found
+            elif small and not item["cut"]:
+                detections = detections + [d for d in small_found if all(
+                    overlap(o["box"], d["box"]) <= 0.5 for o in detections)]
+            else:
+                small_found = []
+        thumb = item["thumb"]
         copies = [dict(d, thumb=thumb) for d in detections]
-        samples.append((time, copies))
-        if copies:
-            waiting = (index + gap, flow_picture(frame), copies)
+        samples.append((item["time"], copies))
+        if copies and item["after"] is not None:
+            measure_motion(item["before"], item["after"], copies, flow_engine)
+
+    # Detecting runs ahead of the decoding; the lines of one frame are recognised side by side.
+    # A single worker does both in turn: one engine must not do two things at once.
+    with ThreadPoolExecutor(max_workers=workers) as pool, \
+            ThreadPoolExecutor(max_workers=workers) as others:
+        readers = pool if workers == 1 else others
+        while cap.grab():
+            stamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            # Some containers report no usable timestamps: fall back to the frame count.
+            time = stamp if stamp > time else max(index / video_fps, time + 1.0 / video_fps)
+            index += 1
+            half_frame = 0.5 / video_fps
+            due = time >= next_sample - half_frame
+            # One frame later than the cut, so that a blended cut frame is not the one read.
+            after_cut = False
+            while pending_cuts and time >= pending_cuts[0] + 1.0 / video_fps - half_frame:
+                pending_cuts.pop(0)
+                after_cut = True
+            if after_cut:
+                waiting = None  # no motion measurement across a cut
+                # Sampled further apart, a cut just after a sample is not worth another one.
+                after_cut = step <= wanted or time - last_read >= step / 2
+            partner = waiting is not None and index >= waiting[0]
+            if not (due or after_cut or partner):
+                continue
+            ok, frame = cap.retrieve()
+            if not ok:
+                continue
+            if partner:
+                waiting[1]["after"] = flow_picture(frame)
+                waiting = None
+            if not (due or after_cut):
+                continue
+            if budget_s:
+                step = pace(wanted, clock.monotonic() - started, len(samples), length - time,
+                            budget_s)
+                note_step(coarse, time, step, wanted)
+            while next_sample - half_frame <= time:
+                next_sample += step
+            last_read = time
+            original = frame
+            scale = min(1.0, OCR_SIDE / max(frame.shape[:2]))
+            if scale < 1.0:
+                frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None, fx=1 / 3,
+                               fy=1 / 3, interpolation=cv2.INTER_AREA)
+            item = {"time": time, "found": None, "cut": after_cut, "frame": None, "original": None,
+                    "after": None, "before": flow_picture(frame),
+                    "thumb": cv2.resize(small, (32, 32), interpolation=cv2.INTER_AREA)}
+            if (previous_small is None or small.shape != previous_small.shape
+                    or np.mean(cv2.absdiff(small, previous_small) > 24) >= UNCHANGED):
+                original = original if scale < 1.0 else None
+                read_tiles = time - small_time >= small_every - half_frame
+                if read_tiles:
+                    small_time = time
+                item.update(found=pool.submit(detect_frame, engine, frame, original, read_tiles),
+                            frame=frame, original=original)
+                previous_small = small
+                calls += 1
+            queue.append(item)
+            waiting = (index + gap, item)
+            while len(queue) > ahead:
+                finish(queue.popleft())
+        while queue:
+            finish(queue.popleft())
     cap.release()
     if not samples:
         raise ValueError(f"no frames in video: {video}")
-    return samples, time + 1.0 / video_fps, calls
+    end = time + 1.0 / video_fps
+    for part in coarse:
+        part["end"] = min(part["end"], round(end, 1))
+    return samples, end, calls
 
 
 def normalise(text):
@@ -512,21 +679,40 @@ def events_from(samples, duration):
     return events
 
 
+def forget_fine_detail(events, coarse):
+    """Samples far apart cannot tell how a text came in."""
+    for part in coarse:
+        for event in events:
+            if (part["every_s"] > FINE_STEP and event["appears"] in ("fades in", "at once")
+                    and part["start"] - part["every_s"] <= event["start"] <= part["end"]):
+                event["appears"] = "unknown"
+
+
 def in_subtitle_zone(box):
     return (box[1] + box[3]) / 2 > 0.8 and 0.35 < (box[0] + box[2]) / 2 < 0.65
 
 
 def usual_lane(events):
     """Events in the line where this video keeps putting text (usually the subtitles)."""
-    def same_line(a, b):
-        ha, hb = a[3] - a[1], b[3] - b[1]
-        return (abs(a[1] + a[3] - b[1] - b[3]) / 2 <= 0.025
-                and abs(ha - hb) <= 0.25 * max(ha, hb)
-                and abs(a[0] + a[2] - b[0] - b[2]) / 2 <= 0.08)
+    if not events:
+        return set()
+    # Vectorised: a long video has tens of thousands of events, each compared with each.
+    # The sums are written in this order so that values exactly on a limit round as before.
+    x0, y0, x1, y1 = np.array([e["box"] for e in events], float).T
+    height = y1 - y0
 
-    lanes = [[e for e in events if same_line(seed["box"], e["box"])] for seed in events]
-    lanes = [lane for lane in lanes if len({words_of(e["text"]) for e in lane}) >= 4]
-    return {id(e) for e in max(lanes, key=len)} if lanes else set()
+    def same_line(i):
+        return ((np.abs(y0[i] + y1[i] - y0 - y1) / 2 <= 0.025)
+                & (np.abs(height[i] - height) <= 0.25 * np.maximum(height[i], height))
+                & (np.abs(x0[i] + x1[i] - x0 - x1) / 2 <= 0.08))
+
+    sizes = [int(same_line(i).sum()) for i in range(len(events))]
+    # The largest lane with enough different wordings; the first one among equally large.
+    for i in sorted(range(len(events)), key=lambda i: -sizes[i]):
+        lane = [events[j] for j in np.flatnonzero(same_line(i))]
+        if len({words_of(e["text"]) for e in lane}) >= 4:
+            return {id(e) for e in lane}
+    return set()
 
 
 def crosses_cut(track, cut):
@@ -746,6 +932,28 @@ def position(box):
     return f"{row} {column}"
 
 
+def reading_note(data, ranges=6):
+    """One sentence on what a long video was not read at, or "" if it was read like any other."""
+    def clock_time(seconds):
+        minutes, seconds = divmod(int(round(seconds)), 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+    parts = []
+    coarse = data.get("coarse") or []
+    if coarse:
+        widest = sorted(sorted(coarse, key=lambda c: c["start"] - c["end"])[:ranges],
+                        key=lambda c: c["start"])
+        named = ", ".join(f"{clock_time(c['start'])}-{clock_time(c['end'])} every "
+                          f"{c['every_s']:g} s" for c in widest)
+        more = f" and {len(coarse) - ranges} shorter ranges" if len(coarse) > ranges else ""
+        parts.append(f"sampled further apart in {named}{more}, so text shown for less than that "
+                     "step can be missing there")
+    if data.get("small_print_every_s"):
+        parts.append(f"small print read only every {data['small_print_every_s']:g} s")
+    return f"Long video, text was not read continuously: {'; '.join(parts)}." if parts else ""
+
+
 def markdown(data):
     lines = ["# On-screen text", "", LAYER_NOTE, "", NOTE, "",
              f"Video length {data['duration']:.1f} s, sampled {data['fps']:g} times per second "
@@ -756,6 +964,8 @@ def markdown(data):
              "(reasons: layer_reasons in text.json); OCR is how surely the letters were read. "
              f"Proof pictures are in {PROOF_DIR}/ (one per moment, boxes numbered like #), an "
              f"overview in {OVERVIEW}.", ""]
+    if reading_note(data):
+        lines += [reading_note(data), ""]
     if not data["events"]:
         return "\n".join(lines + ["No text found.", ""])
     lines += ["| # | Time (s) | Position | Box | Appears | OCR | Layer | Proof | Text |",
@@ -786,19 +996,32 @@ def markdown(data):
     return "\n".join(lines + [""])
 
 
-def textbild(video, outdir, fps=3.0, engine=None):
-    """Write text.json, text.md and the proof pictures. Returns the data, or None without RapidOCR."""
+def textbild(video, outdir, fps=3.0, engine=None, budget_s=BUDGET_S):
+    """Write text.json, text.md and the proof pictures. Returns the data, or None without RapidOCR.
+
+    budget_s is the time the reading may take (0: no limit, every sample and all small print
+    are read); see BUDGET_S above. A passed engine is used by one thread only.
+    """
     if not fps > 0:
         raise ValueError("fps must be positive")
-    engine = engine or load_engine()
+    workers = 1
     if engine is None:
-        return None
+        workers, threads = parallel_plan(os.cpu_count() or 1)
+        if load_engine(threads) is None:
+            return None
+        engine = Engines(threads)
     outdir = Path(outdir)
     cuts = read_cuts(outdir)
-    samples, duration, calls = sample_video(video, engine, fps, cuts)
+    coarse = []
+    samples, duration, calls = sample_video(video, engine, fps, cuts, workers, budget_s, coarse)
     data = {"note": NOTE, "duration": round(duration, 2), "fps": fps,
             "frames_sampled": len(samples), "ocr_calls": calls,
             "events": events_from(samples, duration)}
+    if coarse:
+        data["coarse"] = coarse
+        forget_fine_detail(data["events"], coarse)
+    if budget_s and duration > LONG_S:
+        data["small_print_every_s"] = SMALL_EVERY
     add_layers(data["events"], cuts)
     outdir.mkdir(parents=True, exist_ok=True)
     write_proofs(video, outdir, data["events"])
@@ -813,11 +1036,13 @@ def main(argv=None):
     parser.add_argument("video")
     parser.add_argument("outdir")
     parser.add_argument("--fps", type=float, default=3.0, help="OCR samples per second")
+    parser.add_argument("--budget", type=float, default=BUDGET_S,
+                        help="seconds the reading may take on long videos (0: no limit)")
     args = parser.parse_args(argv)
     if not args.fps > 0:
         parser.error("--fps must be positive")
     try:
-        data = textbild(args.video, args.outdir, args.fps)
+        data = textbild(args.video, args.outdir, args.fps, budget_s=args.budget)
     except ValueError as error:
         print(f"textbild: {error}", file=sys.stderr)
         return 1

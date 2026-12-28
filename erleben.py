@@ -853,6 +853,8 @@ def text_zeilen(text, ordner, fehlt=False):
     z += [f"Read by OCR, so it can be wrong; the pictures are authoritative. {len(in_gruppe) + len(einzeln)} of "
           f"{len(text['events'])} text events (the most important), all of them in `{ordner / 'text.md'}`."
           f"{uebersicht} Layer (overlay = put on top, scene = part of the filmed world) is a guess.", ""]
+    if textbild.reading_note(text):
+        z += [textbild.reading_note(text), ""]
     return z + [zeile for _, zeile in sorted(zeilen, key=lambda x: x[0])]
 
 

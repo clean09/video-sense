@@ -1,0 +1,192 @@
+"""Time budget and parallel reading of textbild.py, with a stand-in OCR engine.
+Run: python tests/test_text_budget.py
+"""
+import json
+import random
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import erleben
+import textbild
+
+FPS, W, H = 10, 640, 360
+WORDS = "APPLE BRICK CLOUD DRUM EMBER FJORD GLOVE HONEY".split()
+FEHLER, ANZAHL = [], [0]
+
+
+def pruefe(ok, text):
+    ANZAHL[0] += 1
+    if not ok:
+        FEHLER.append(text)
+        print("FEHLER:", text)
+
+
+class Ersatz:
+    """Finds white bars; their length is the "text". Waits a random moment, so that parallel
+    calls finish out of order."""
+
+    def __init__(self, dauer=0.0):
+        self.dauer = dauer
+
+    def __call__(self, image, use_det=True, use_cls=False, use_rec=True):
+        time.sleep(self.dauer + random.random() * 0.002)
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        if use_det:
+            found = cv2.findContours((gray > 200).astype(np.uint8), cv2.RETR_EXTERNAL,
+                                     cv2.CHAIN_APPROX_SIMPLE)[0]
+            boxes = []
+            for x, y, w, h in sorted(map(cv2.boundingRect, found)):
+                boxes.append([[x, y], [x + w, y], [x + w, y + h], [x, y + h]])
+            return SimpleNamespace(boxes=np.float32(boxes) if boxes else None)
+        word = WORDS[round((image.shape[1] - 101) / 40) % len(WORDS)]
+        return SimpleNamespace(txts=[word], scores=[0.99])
+
+
+def video_bauen(pfad, sekunden=20):
+    aus = cv2.VideoWriter(pfad, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    assert aus.isOpened()
+    for k in range(sekunden * FPS):
+        bild = np.full((H, W, 3), 30, np.uint8)
+        nummer = k // (2 * FPS)                    # another bar every 2 s
+        cv2.rectangle(bild, (60, 100), (160 + 40 * (nummer % 8), 140), (255,) * 3, -1)
+        cv2.circle(bild, (20 + 7 * k % 600, 300), 5, (120,) * 3, -1)
+        aus.write(bild)
+    aus.release()
+
+
+def pruefe_kleindruck(t):
+    """Small print of a long video is read less often and kept in between."""
+    video = str(Path(t) / "klein.mp4")
+    aus = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (1280, 720))
+    assert aus.isOpened()
+    for k in range(10 * FPS):
+        bild = np.full((720, 1280, 3), 30, np.uint8)
+        cv2.rectangle(bild, (100, 100), (260, 116), (255,) * 3, -1)     # 16 px of 1280: small
+        cv2.rectangle(bild, (100 + 7 * k, 500), (300 + 7 * k, 600), (120,) * 3, -1)
+        aus.write(bild)
+    aus.release()
+    rufe = []
+    original = textbild.small_print
+
+    def zaehlen(*args, **kw):
+        rufe.append(1)
+        return original(*args, **kw)
+
+    alt = textbild.LONG_S
+    textbild.small_print = zaehlen
+    try:
+        kurz = textbild.textbild(video, Path(t) / "k1", engine=Ersatz())
+        oft = len(rufe)
+        textbild.LONG_S = 5.0
+        lang = textbild.textbild(video, Path(t) / "k2", engine=Ersatz())
+        pruefe(oft >= 25 and 3 <= len(rufe) - oft <= 7, f"Kacheln: {oft} und {len(rufe) - oft}")
+        pruefe(len(kurz["events"]) == len(lang["events"]) == 1,
+               f"Zeile bleibt durchgehend: {kurz['events']} {lang['events']}")
+    finally:
+        textbild.LONG_S, textbild.small_print = alt, original
+
+
+def lauf(video, ziel, **kw):
+    samples, dauer, rufe = textbild.sample_video(video, Ersatz(), 3.0, [4.0, 9.0], **kw)
+    for _, funde in samples:
+        for d in funde:
+            d.pop("thumb")
+    return samples, dauer, rufe
+
+
+def pruefe_tempo():
+    pruefe(textbild.parallel_plan(2) == (1, 2), "2 Kerne: ein Leser")
+    pruefe(textbild.parallel_plan(12) == (6, 2), "12 Kerne: 6 Leser mit 2 Faeden")
+    n, m = textbild.PACE_AFTER, textbild.MAX_EVERY
+    pruefe(textbild.pace(1.0, 50.0, n - 1, 1000, 300) == 1.0, "erst messen, dann bremsen")
+    pruefe(textbild.pace(1.0, 10.0, 200, 1000, 300) == 1.0, "genug Zeit: nichts aendern")
+    # 200 samples in 100 s are 0.5 s each; 1000 s of video, 125 s left -> 4 s apart.
+    pruefe(abs(textbild.pace(1.0, 100.0, 200, 1000, 300) - 4.0) < 1e-9, "Abstand aus Tempo")
+    pruefe(textbild.pace(1.0, 400.0, 200, 1000, 300) == m, "Budget weg: groesster Abstand")
+    pruefe(textbild.pace(40.0, 400.0, 200, 1000, 300) == 40.0, "nie dichter als verlangt")
+    grob = []
+    textbild.note_step(grob, 10.0, 0.33, 0.33)
+    for t in (100.0, 102.0, 104.0):
+        textbild.note_step(grob, t, 2.0, 0.33)
+    textbild.note_step(grob, 106.0, 8.0, 0.33)
+    pruefe(grob == [{"start": 100.0, "end": 106.0, "every_s": 2.0},
+                    {"start": 106.0, "end": 114.0, "every_s": 8.0}], f"Bereiche: {grob}")
+    satz = textbild.reading_note({"coarse": grob})
+    pruefe("1:40-1:46 every 2 s" in satz and "1:46-1:54 every 8 s" in satz, satz)
+
+
+def pruefe_zeile():
+    """usual_lane is vectorised; compare it with the plain definition."""
+    zufall = random.Random(3)
+    ereignisse = []
+    for k in range(400):
+        x, y = zufall.choice([0.1, 0.3, 0.32, 0.6]), zufall.choice([0.1, 0.5, 0.52, 0.85])
+        x, y = x + zufall.random() * 0.05, y + zufall.random() * 0.02
+        ereignisse.append({"box": [x, y, x + 0.2, y + 0.05 + zufall.random() * 0.02],
+                           "text": f"line {zufall.randrange(30)}"})
+
+    def same(a, b):
+        ha, hb = a[3] - a[1], b[3] - b[1]
+        return (abs(a[1] + a[3] - b[1] - b[3]) / 2 <= 0.025 and abs(ha - hb) <= 0.25 * max(ha, hb)
+                and abs(a[0] + a[2] - b[0] - b[2]) / 2 <= 0.08)
+
+    spuren = [[e for e in ereignisse if same(s["box"], e["box"])] for s in ereignisse]
+    spuren = [s for s in spuren if len({textbild.words_of(e["text"]) for e in s}) >= 4]
+    soll = {id(e) for e in max(spuren, key=len)}
+    pruefe(textbild.usual_lane(ereignisse) == soll, "uebliche Zeile wie ohne numpy")
+    pruefe(textbild.usual_lane([]) == set(), "keine Ereignisse")
+
+
+def main():
+    pruefe_tempo()
+    pruefe_zeile()
+    with tempfile.TemporaryDirectory() as t:
+        video = str(Path(t) / "v.mp4")
+        pruefe_kleindruck(t)
+        video_bauen(video)
+        einer = lauf(video, t, workers=1)
+        viele = lauf(video, t, workers=4)
+        pruefe(einer == viele, "parallel und nacheinander lesen das Gleiche")
+        pruefe(einer[2] < len(einer[0]) and len(einer[0]) >= 60, f"Bilder/Rufe: {einer[2]}")
+
+        daten = textbild.textbild(video, Path(t) / "kurz", engine=Ersatz())
+        pruefe("coarse" not in daten and daten["frames_sampled"] >= 60, "kurz: alles gelesen")
+        pruefe(len(daten["events"]) == 10, f"Balken: {[e['text'] for e in daten['events']]}")
+
+        alt = textbild.PACE_AFTER, textbild.LONG_S
+        try:
+            textbild.PACE_AFTER = 5
+            knapp = textbild.textbild(video, Path(t) / "knapp", engine=Ersatz(0.1), budget_s=1.0)
+            pruefe(knapp.get("coarse") and knapp["frames_sampled"] < 40,
+                   f"Zeitbudget: {knapp['frames_sampled']} Bilder, {knapp.get('coarse')}")
+            pruefe(all(e["appears"] not in ("at once", "fades in") for e in knapp["events"]
+                       if e["start"] > 6), "bei grobem Abstand keine Aussage zum Einblenden")
+            md = (Path(t) / "knapp" / "text.md").read_text(encoding="utf-8")
+            pruefe("sampled further apart" in md, "text.md nennt die Luecken")
+            bericht = "\n".join(erleben.text_zeilen(knapp, Path(t) / "knapp"))
+            pruefe("text was not read continuously" in bericht, "Bericht nennt die Luecken")
+            gespeichert = json.loads((Path(t) / "knapp" / "text.json").read_text(encoding="utf-8"))
+            pruefe(gespeichert["coarse"] == knapp["coarse"], "text.json: coarse")
+
+            ohne = textbild.textbild(video, Path(t) / "ohne", engine=Ersatz(), budget_s=0)
+            pruefe("coarse" not in ohne and ohne["frames_sampled"] >= 60, "budget 0: ohne Grenze")
+
+            textbild.PACE_AFTER, textbild.LONG_S = alt[0], 10.0    # a "long" video
+            lang = textbild.textbild(video, Path(t) / "lang", engine=Ersatz())
+            pruefe(lang.get("small_print_every_s") == textbild.SMALL_EVERY and "coarse" not in lang,
+                   "lang: Kleindruck seltener, Abstand bleibt")
+        finally:
+            textbild.PACE_AFTER, textbild.LONG_S = alt
+    print(f"text_budget: {ANZAHL[0]} Pruefungen, {len(FEHLER)} fehlgeschlagen")
+    return 1 if FEHLER else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
