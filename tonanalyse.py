@@ -93,7 +93,9 @@ def takt_und_einsaetze(y, teile):
     if werte:
         cum = np.cumsum([g for _t, g in werte])
         tempo = werte[int(np.searchsorted(cum, cum[-1] / 2.0))][0]      # median by duration
-    return tempo, tempi, beats, _einsaetze(np.concatenate(huellen))
+    # as in tonbild.ton_ereignisse: no sound events out of the noise floor of a practically silent track
+    ton_ev = None if tonbild.ist_stumm(y) else _einsaetze(np.concatenate(huellen))
+    return tempo, tempi, beats, ton_ev
 
 
 def _einsaetze(env):

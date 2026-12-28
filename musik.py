@@ -193,10 +193,24 @@ def messe_fenster(wav, teile, sprache=None, schnell=True, arbeiter=None):
             print("Warning: parallel music analysis not possible (%s)" % e, file=sys.stderr)
     if ergebnisse is None:
         ergebnisse = [_messe_auftrag(a) for a in auftraege]
+    # messe() never raises, so a window that ran out of memory next to the others shows up here: once more, alone
+    ergebnisse = [_messe_auftrag(a) if m is None and str(h).startswith("music analysis failed") else (m, h)
+                  for a, (m, h) in zip(auftraege, ergebnisse)]
     fehler = [h for m, h in ergebnisse if m is None and str(h).startswith("music analysis failed")]
     if fehler:          # a gap would otherwise look like a complete result and be cached
         return None, fehler[0]
     return zusammen([(a, e, m) for (a, e), (m, _h) in zip(teile, ergebnisse)])
+
+
+def _ueber_naht(links, rechts):
+    """One section out of the two halves that the window seam at rechts["start"] cut apart."""
+    halb = [(x, x["ende"] - x["start"]) for x in (links, rechts)]
+    lang = max(halb, key=lambda h: h[1])[0]
+    laut = [(x["pegel_db"], d) for x, d in halb if x["pegel_db"] is not None]
+    pegel = 10 * np.log10(sum(10 ** (p / 10) * d for p, d in laut) / sum(d for _p, d in laut)) if laut else None
+    # every window has its own "Intro" and "Outro": at a seam they mean nothing
+    rolle = None if lang.get("rolle") == ("Intro" if lang is rechts else "Outro") else lang.get("rolle")
+    return dict(lang, nr=links["nr"], start=links["start"], ende=rechts["ende"], pegel_db=_r(pegel, 1), rolle=rolle)
 
 
 def zusammen(teile):
@@ -234,9 +248,15 @@ def zusammen(teile):
                           "gehaltene_anteil": m and m["gehaltene_toene"]["anteil"]})
         if not m or (zuverlaessig and not m["zuverlaessig"]):
             continue
-        for ab in m["abschnitte"]:
-            abschnitte.append(dict(ab, nr=len(abschnitte) + 1, start=_r(ab["start"] + a), ende=_r(ab["ende"] + a),
-                                   label="%s%d" % (ab["label"], k + 1) if ab.get("label") else None))
+        for i, ab in enumerate(m["abschnitte"]):
+            neu = dict(ab, nr=len(abschnitte) + 1, start=_r(ab["start"] + a), ende=_r(ab["ende"] + a),
+                       label="%s%d" % (ab["label"], k + 1) if ab.get("label") else None)
+            if i == 0 and abschnitte:       # the window starts here, not necessarily a new part of the music
+                if neu["start"] - abschnitte[-1]["ende"] < 1.0:
+                    abschnitte[-1] = _ueber_naht(abschnitte[-1], neu)
+                    continue
+                neu["naht"] = True          # after a window that was left out: no section change to compare with
+            abschnitte.append(neu)
         ereignisse += [dict(x, zeit_s=None if x["zeit_s"] is None else _r(x["zeit_s"] + a)) for x in m["ereignisse"]]
 
     hoehe = None
@@ -446,7 +466,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
         res["abschnitte"].append({"nr": a["nr"], "start": a["start"], "ende": _r(a1), "pegel_db": a["pegel_db"],
                                   "schnitte": n_c, "schnitte_pro_10s": _r(n_c / d * 10.0), "bewegung_mittel": _r(bw, 3)})
     # --- cuts at section boundaries against chance
-    grenzen = [a["start"] for a in ab[1:] if a["start"] < T - GRENZ_TOL_S]
+    grenzen = [a["start"] for a in ab[1:] if not a.get("naht") and a["start"] < T - GRENZ_TOL_S]
     n_s = len(schnitte)
     tol = _toleranz(musik.get("tempo_bpm"))
     g = {"schnitte": n_s, "grenzen": len(grenzen), "treffer": None, "anteil": None, "zufall_anteil": None, "z": None,
@@ -518,7 +538,7 @@ def wendepunkte(musik, schnitte, T):
     Also works for short reels where the chance comparison of the boundaries has too little data. Chance: share of the
     duration that lies within the tolerance of any cut (how often an arbitrary moment would hit a cut)."""
     tol = _toleranz(musik.get("tempo_bpm"))
-    punkte = [(a["start"], "Abschnittswechsel") for a in musik["abschnitte"][1:]]
+    punkte = [(a["start"], "Abschnittswechsel") for a in musik["abschnitte"][1:] if not a.get("naht")]
     punkte += [(e["zeit_s"], e["typ"]) for e in musik.get("ereignisse") or [] if e.get("typ") in WENDE_TYPEN]
     punkte = sorted((float(t), typ) for t, typ in punkte if t is not None and tol <= t < T - tol)
     zusammen = []                                   # section change and entry at almost the same spot: one spot

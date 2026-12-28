@@ -40,7 +40,8 @@ def sound(y, **kw):
         wav = str(Path(tmp) / "a.wav")
         sf.write(wav, y, SR, subtype="PCM_16")
         kw.setdefault("musik", False)
-        return tonanalyse.analysiere_ton(wav, [], len(y) / SR, False, klang=False, **kw)
+        kw.setdefault("klang", False)
+        return tonanalyse.analysiere_ton(wav, [], len(y) / SR, False, **kw)
 
 
 class BeatTest(unittest.TestCase):
@@ -89,6 +90,10 @@ class SameAsBeforeTest(unittest.TestCase):
         r = sound(np.zeros(SR * 90, np.float32), stuecke=[(0, 30), (30, 60), (60, 90)])
         self.assertEqual((r["beats"], r["tempo_bpm"], r["klang"], len(r["abschnitte"])), ([], None, None, 3))
         self.assertIsNone(sound(np.zeros(SR // 10, np.float32)))
+        noise = (np.random.RandomState(0).randn(SR * 30) * 0.0004).astype(np.float32)     # peak below STUMM_SCHWELLE
+        with patch.object(klang, "beschreibe", return_value=None) as describe:
+            sound(noise, klang=True)
+        self.assertIsNone(describe.call_args[0][2])                     # no sound events out of the noise floor
 
     def test_block_measurements(self):
         y = (np.random.RandomState(0).randn(SR * 7) * 0.1).astype(np.float32)
@@ -123,6 +128,58 @@ class MusicWindowTest(unittest.TestCase):
         self.assertTrue(any(a["start"] >= 30 for a in m["abschnitte"]))
         self.assertTrue(all(a["tonart"] and a["gehaltene_toene"] > 0.5 for a in r["abschnitte"]))
         self.assertNotIn("Only the first", "\n".join(musik.bericht_zeilen(m)))
+
+
+def measured(*spans, roles=None):
+    """A window result of musik.messe() with sections at the given (start, end, dB)."""
+    return {"zuverlaessig": True, "gruende_unzuverlaessig": [], "tempo_bpm": 120.0, "pulsklarheit": 0.5,
+            "abschnitte": [{"nr": i + 1, "start": a, "ende": e, "label": "A", "rolle": (roles or {}).get(i),
+                            "pegel_db": db, "stimmung": None} for i, (a, e, db) in enumerate(spans)],
+            "energie": {"aufloesung_s": 1.0, "lautheit_dbfs": [-20.0] * int(spans[-1][1])},
+            "tonart": {"name": "C major", "korrelation": 0.8, "sicher": True, "sicherheit": "high"},
+            "stimmung": {"stimmung": None}, "gesang": None, "ereignisse": [],
+            "gehaltene_toene": {"anteil": 0.0, "ab_s": None}}
+
+
+class SeamTest(unittest.TestCase):
+    def test_a_window_seam_is_no_section_change(self):
+        a = measured((0, 100, -20), (100, 300, -10), roles={1: "Outro"})
+        b = measured((0, 50, -20), (50, 300, -20), roles={0: "Intro"})
+        m, _ = musik.zusammen([(0, 300, a), (300, 600, b)])
+        self.assertEqual([(x["nr"], x["start"], x["ende"]) for x in m["abschnitte"]],
+                         [(1, 0, 100), (2, 100, 350), (3, 350, 600)])
+        self.assertIsNone(m["abschnitte"][1]["rolle"])          # "Outro" of the longer half was the window end
+        self.assertTrue(-12 < m["abschnitte"][1]["pegel_db"] < -10)
+        self.assertEqual([p["zeit_s"] for p in musik.wendepunkte(m, [300.0], 600.0)["punkte"]], [100.0, 350.0])
+
+    def test_after_a_left_out_window_no_change_is_claimed(self):
+        a = measured((0, 100, -20), (100, 300, -10))
+        m, _ = musik.zusammen([(0, 300, a), (300, 600, None), (600, 900, a)])
+        self.assertEqual([x["start"] for x in m["abschnitte"]], [0, 100, 600, 700])
+        cuts = [50.0 * i for i in range(1, 18)]
+        v = musik.vergleiche(m, cuts, None, 10, 900.0)
+        self.assertEqual(v["grenzen"]["grenzen"], 2)
+        self.assertEqual([p["zeit_s"] for p in v["wendepunkte"]["punkte"]], [100.0, 700.0])
+
+
+class FailedWindowTest(unittest.TestCase):
+    def test_a_failed_window_is_measured_again_alone(self):
+        calls = []
+
+        def messe(wav, sprache, von, bis, schnell):
+            calls.append(von)
+            if calls.count(300) == 1 and von == 300:
+                return None, "music analysis failed (MemoryError)"
+            return measured((0, 300, -20)), None
+
+        with patch.object(musik, "messe", messe):
+            m, note = musik.messe_fenster("x.wav", [(0, 300), (300, 600)], arbeiter=1)
+        self.assertEqual((calls, note, len(m["fenster"])), ([0, 300, 300], None, 2))
+
+    def test_a_window_that_keeps_failing_gives_no_partial_result(self):
+        with patch.object(musik, "messe", lambda *a: (None, "music analysis failed (MemoryError)")):
+            self.assertEqual(musik.messe_fenster("x.wav", [(0, 300), (300, 600)], arbeiter=1),
+                             (None, "music analysis failed (MemoryError)"))
 
 
 def segment(text, start=0.0):
