@@ -1168,6 +1168,9 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
         dateien = sorted((ordner / unter).glob("*.jpg")) if (ordner / unter).is_dir() else []
         if dateien:
             z.append(f"- {text}: {len(dateien)} Bilder in `{ordner / unter}`")
+    for t, grund, bild in blickpunkte(anker, motion, ordner):
+        if bild:
+            z.append(f"- {zeit(t)} {grund}: `{bild}`")
     if VERBORGEN:
         z += ["", "## Versteckte Formen (nur in Bewegung oder Flimmern)", ""]
         if VERBORGEN_TREFFER:
@@ -1358,8 +1361,7 @@ def main():
         VERBORGEN_INFO[:] = cache.get("hidden_info") or []
         if not (ordner / "gesamtbild.png").is_file():
             _gesamtbild(video, ordner, anker)
-        if not (ordner / "sammelbild.jpg").is_file():
-            _sammelbild(video, ordner, anker, motion, text)
+        _sammelbild(video, ordner, anker, motion, text)   # cheap, and not part of code_version
     else:
         # A run that stops half way must not leave a fingerprint for files it overwrote.
         (ordner / CACHE_DATEI).unlink(missing_ok=True)
