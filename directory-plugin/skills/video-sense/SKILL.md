@@ -23,7 +23,7 @@ If it is not installed, say so in one or two sentences, give the user this link 
 python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 ```
 
-- About 45 to 60 s for a short reel on a full run without the video model, no GPU; a repeat run from the cache takes a few seconds. Prints `BERICHT: <folder>/bericht.md` and `UEBERSICHT: <folder>/zeitachse.png`.
+- About 45 to 60 s for a short reel on a full run without the video model, no GPU; a repeat run from the cache takes a few seconds. The console is short: duration, `BERICHT: <folder>/bericht.md`, the folder size; `--verbose` shows progress.
 - Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--ohne-musik` / `--no-music` (skip music analysis), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`, `--fresh` / `--neu` (ignore the cache).
 - Asking again about a video already analysed is fast: the same video with the same options reuses the stored measurement (`cache: reused <folder>`). For links, platform subtitles appear under "Platform subtitles" next to Whisper's transcript.
 - `--measure-only` is the English name of `--nur-anker`. Without it the local video model watches too; you can then ask it a question with `--question` / `--frage`.
@@ -31,16 +31,18 @@ python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 - Videos longer than about 3 minutes: measure first, then ask which part matters.
 - The report is partly English ("For the AI reading this", "At a glance", "Motion timing", "On-screen text", "Platform subtitles") and partly still German (the "Gemessen" section, scene table, music lines, hidden shapes; labels like "Schnitte", "Gehoert"). Read it normally and write your answer in the user's language.
 
-## 3. Look (in this order)
+## 3. Look, sparingly
 
-1. `bericht.md`: starts with "For the AI reading this" and "At a glance" (facts and where to look first; a hidden-shape hint comes first and must be followed). Then length, cuts, rhythm, BPM, cuts on the beat, speech, scene table, motion timing and on-screen text. Details on every section: `references/report-guide.md`.
-2. `gesamtbild.png`: the whole video as one grid of frames at a fixed interval (red edge = first frame after a cut). Look at it first to get the overall arc before the details. `zeitscheibe.png` stacks the middle column of every frame side by side: hard vertical edges are cuts, slanted stripes are motion, the colour drift over the whole video is visible at once.
-   Then `zeitachse.png`: the motion curve is the video's pulse. Where are bursts and pauses, at what spacing? For videos with few cuts this is the real rhythm.
-3. `streifen/szene_XX.jpg`: frame sequence with timestamps. Up to ~30 s of video look at all; beyond that the scenes at peaks and valleys of the curve plus start and end.
-4. For edits: `uebergaenge/schnitt_XX.jpg` (frames right around a cut; the idea of a transition lives there).
-5. `bewegungsbilder/...`: **always look when the frame strips show only noise, grain or a uniform pattern.** Then a shape or text may exist only in the motion. See `references/hidden-shapes.md`.
-6. `text_uebersicht.jpg` (contact sheet of the on-screen text) and, for any line that matters, its proof image in `text_belege/`; `text.md` lists every line.
-7. `spuren/` only for scenes under ~3 s.
+Every image and file you read costs tokens again on each later turn. Stop as soon as you can answer.
+
+1. `bericht.md`, **only the head**: from the top to the end of "At a glance" (about the first 30 lines). It has "For the AI reading this", a "Look at" list and the key facts; a hidden-shape hint must be followed. Everything below is reference.
+2. `sammelbild.jpg`: the whole video in one picture (scene starts, striking moments, moments with text, a hidden shape's close-up), each with its time. Then at most the other images in the "Look at" list.
+3. Only for an open question: search `bericht.md` (grep) for the section or time, then open one image:
+   - `streifen/szene_XX.jpg` (motion within a scene), `uebergaenge/schnitt_XX.jpg` (frames around a cut),
+   - `bewegungsbilder/...` when frames show only noise, grain or a uniform pattern (see `references/hidden-shapes.md`),
+   - `text_belege/` for one line of text, `gesamtbild.png` for a denser grid, `zeitachse.png` for the motion curve.
+4. Do not read JSON files (`anker.json`, `motion.json`, `text.json`) or all images of a folder.
+5. Several videos: run `python <ROOT>/scripts/run.py batch <folder>` first, then per video only the head and `sammelbild.jpg`.
 
 Reading motion from stills: blur means speed and its direction is the direction of motion; sharp after blurred means something arrives and locks in; compare position and size of the same element across frames; combine with the camera column (zoom, pan) and the curve. Say so when something cannot be read safely.
 

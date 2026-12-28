@@ -1,11 +1,15 @@
 # Reading bericht.md and the sound sections
 
-The report is partly English, partly still German. Output folder: `<ROOT>/ausgabe/<name>/`. Files: `bericht.md`, `motion.md`, `text.md`, `text.json`, `text_uebersicht.jpg`, `text_belege/`, `cache.json`, `zeitachse.png`, `anker.json` (raw numbers), `streifen/`, `uebergaenge/`, `spuren/`, `bewegungsbilder/`, `quelle.json` (platform info for links and `--song`; used only for the video it was made for).
+The report is partly English, partly still German. Output folder: `<ROOT>/ausgabe/<name>/`. Files: `bericht.md`, `sammelbild.jpg`, `motion.md`, `text.md`, `text.json`, `text_uebersicht.jpg`, `text_belege/`, `cache.json`, `zeitachse.png`, `anker.json` (raw numbers), `streifen/`, `uebergaenge/`, `spuren/`, `bewegungsbilder/`, `quelle.json` (platform info for links and `--song`; used only for the video it was made for).
+
+## Read only what you need
+
+Head first (top to the end of "At a glance"), then `sammelbild.jpg`. The sections below are for looking things up: search the report for the one you need instead of reading it all. Long tables (scenes, transcript, platform subtitles) are at the end.
 
 ## Sections of the report
 
 - "For the AI reading this" (very top): what the report is and what is your part. The tool only measures; recognising people, shows, songs, memes and brands is your job, people only with evidence.
-- "At a glance" (below it, at most 9 points and the line "Your part", measured values only): a hidden-shape hint first if there is one, then duration, cuts and rhythm, tempo and cuts on the beat, music turning points, camera (still, moving/panning, zooming, shaky, rotating, unclear), speech, on-screen text if there is any (number of events, the most prominent ones, the contact sheet), and "Where to look first": the three most striking moments with the image to open. Read this first, then go into the sections below.
+- "At a glance" (below it: the "Look at" list of at most 3 images, then at most 10 points and the line "Your part", measured values only): a hidden-shape hint first if there is one, then duration, cuts and rhythm, tempo and cuts on the beat, music turning points, camera (still, moving/panning, zooming, shaky, rotating, unclear), speech, on-screen text if there is any (number of events, the most prominent ones, the contact sheet), creator and description from the platform if there are any, and "Where to look first": the three most striking moments (all of them are in the overview picture).
 - Basics: duration, fps, number of scenes, average scene length, cut interval spread.
 - Rhythm: cut tempo and regularity; a motion curve summary.
 - Beat: BPM and the share of cuts that fall on the beat, with a chance comparison. When motion timing ran, both come from it (within 50 ms) in every section; `anker.json` keeps its own estimate (within 80 ms).
