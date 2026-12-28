@@ -37,6 +37,7 @@ HELD_MAX = 1.5              # a frame is held if no cell changed by more than th
 ON_BEAT_S = 0.05            # "on the grid" tolerance: this or one frame, whichever is larger
 STILL_S = 0.5               # held stretches from this length are listed
 AUDIO_SR = 22050
+BLOCK = 2048                # spectrum frames worked on at once: memory must not grow with the length
 MAX_ROWS = 40               # table rows per list in motion.md
 FLASH_S = 0.25              # an insert that stays longer than this is not a flash
 SPREAD_S = 0.2              # a longer gap between two frames means the picture stood still
@@ -205,7 +206,7 @@ def read_audio(video):
                         "-ac", "1", "-ar", str(AUDIO_SR), "-f", "f32le", "-"], capture_output=True, timeout=600)
     if p.returncode != 0 or len(p.stdout) < AUDIO_SR:
         return None
-    return np.frombuffer(p.stdout[:len(p.stdout) // 4 * 4], np.float32)
+    return np.frombuffer(p.stdout, np.float32, count=len(p.stdout) // 4)     # no second copy of a long track
 
 
 # ----------------------------------------------------------------------------
@@ -376,10 +377,42 @@ def speed_changes(e, held, fps, cuts):
 # ----------------------------------------------------------------------------
 # Beats
 # ----------------------------------------------------------------------------
+def onset_envelope(samples):
+    """librosa.onset.onset_strength(y=samples), with the spectrum computed block by block."""
+    import librosa
+    size, hop = 2048, 512
+    y = np.pad(samples, size // 2)              # what center=True does
+    frames = 1 + (len(y) - size) // hop
+    mel = None
+    for a in range(0, frames, BLOCK):
+        b = min(a + BLOCK, frames)
+        part = librosa.feature.melspectrogram(y=y[a * hop:(b - 1) * hop + size], sr=AUDIO_SR, n_fft=size,
+                                              hop_length=hop, center=False)
+        if mel is None:
+            mel = np.empty((part.shape[0], frames), part.dtype)
+        mel[:, a:b] = part
+    return librosa.onset.onset_strength(S=librosa.power_to_db(mel), sr=AUDIO_SR)
+
+
+def tempo_of(envelope):
+    """The tempo beat_track would estimate itself, without holding the whole tempogram."""
+    import librosa
+    win = int(librosa.time_to_frames(8.0, sr=AUDIO_SR, hop_length=512))      # librosa's ac_size
+    padded = np.pad(envelope, win // 2, mode="linear_ramp", end_values=0)
+    total = 0.0
+    for a in range(0, len(envelope), BLOCK):
+        b = min(a + BLOCK, len(envelope))
+        total = total + librosa.feature.tempogram(onset_envelope=padded[a:b + win - 1], sr=AUDIO_SR,
+                                                  win_length=win, center=False).sum(axis=1)
+    return librosa.feature.tempo(tg=(total / len(envelope))[:, None], sr=AUDIO_SR)
+
+
 def librosa_beats(samples):
     import librosa
-    envelope = librosa.onset.onset_strength(y=samples, sr=AUDIO_SR)
-    _, beats = librosa.beat.beat_track(onset_envelope=envelope, sr=AUDIO_SR, units="time")
+    envelope = onset_envelope(samples)
+    if not envelope.any():
+        return np.array([])
+    _, beats = librosa.beat.beat_track(onset_envelope=envelope, sr=AUDIO_SR, bpm=tempo_of(envelope), units="time")
     return np.asarray(beats, dtype=np.float64)
 
 
@@ -392,11 +425,15 @@ def beat_shift(samples, beats):
     if samples is None or len(beats) < 4:
         return 0.0
     hop = 128
-    high = np.diff(samples.astype(np.float64))
-    frames = len(high) // hop
+    frames = (len(samples) - 1) // hop
     if frames < 10:
         return 0.0
-    level = np.log1p(1000.0 * np.sqrt((high[:frames * hop].reshape(frames, hop) ** 2).mean(axis=1)))
+    power = np.empty(frames)
+    for a in range(0, frames, BLOCK):
+        b = min(a + BLOCK, frames)
+        high = np.diff(samples[a * hop:b * hop + 1].astype(np.float64))
+        power[a:b] = (high.reshape(b - a, hop) ** 2).mean(axis=1)
+    level = np.log1p(1000.0 * np.sqrt(power))
     rise = np.maximum(np.diff(level), 0.0)
     rise = np.convolve(rise, [0.25, 0.5, 1.0, 0.5, 0.25], mode="same")
     times = (np.arange(1, frames) + 0.5) * hop / AUDIO_SR
@@ -412,7 +449,8 @@ def binomial_tail(hits, n, p):
     """Probability of at least `hits` successes by chance."""
     if not n:
         return None
-    return float(min(1.0, sum(math.comb(n, k) * p ** k * (1 - p) ** (n - k) for k in range(hits, n + 1))))
+    from scipy.stats import binom              # summing math.comb overflows from about n = 1030 (long videos)
+    return float(binom.sf(hits - 1, n, p))
 
 
 def beat_grid(beats):
