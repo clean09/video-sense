@@ -968,7 +968,9 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
         # Kamera der Szene: nach Dauer ueberwiegende Art, "stand" wenn < 30 % bewegt
         dauern = {}
         for kz in kam_abschn:
-            if kz["start"] >= ta - 1e-6 and kz["ende"] <= tb + 1e-6:
+            # By the middle: start and end are rounded, so the last section can end just after tb
+            # (the whole scene was then reported as still).
+            if ta <= (kz["start"] + kz["ende"]) / 2 < tb:
                 dauern[kz["art"]] = dauern.get(kz["art"], 0.0) + kz["ende"] - kz["start"]
         bewegt = {k: v for k, v in dauern.items() if k not in ("stand", "uncertain")}
         if bewegt and sum(bewegt.values()) >= 0.3 * (tb - ta):
