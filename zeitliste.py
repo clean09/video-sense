@@ -6,7 +6,7 @@ Reads anker.json and, where they exist, motion.json, text.json and cache.json (h
 left out. Writes into the same folder:
 
 - timeline.tsv        every event, one line each: time, seconds, kind, value, picture. Made to be searched.
-- timeline_kurz.tsv   the outline, at most 300 lines: chapters, hidden shapes, the first speech of each
+- timeline_kurz.tsv   the outline, at most 300 lines: chapters, hidden shapes, some speech of each
                       chapter, long silences, the loudest moment of each chapter, music and tempo changes.
 """
 import json
@@ -148,8 +148,9 @@ def sound_events(anker):
     analysed = music.get("dauer_s")
     if analysed:
         if key:
-            events.append(event(0, "MUSIK", "key %s, about %s bpm (first %.0f s)" % (
-                key, round(music.get("tempo_bpm") or 0), analysed)))
+            span = "first %.0f s" % analysed if analysed < anker["video"]["dauer"] - 1 else "whole track"
+            events.append(event(0, "MUSIK", "key %s, about %s bpm (%s)" % (
+                key, round(music.get("tempo_bpm") or 0), span)))
         if analysed < anker["video"]["dauer"] - 1:
             events.append(event(analysed, "MUSIK", "music analysis ends here: no MUSIK lines after %.0f s" % analysed))
     return events
@@ -269,11 +270,23 @@ def minute_events(anker):
     return events
 
 
+def class_events(anker):
+    """Sound classes (geraeusche.py), one line per stretch with the same classes."""
+    stretches = []                                                  # [start, end, classes]
+    for w in anker.get("geraeusche") or []:
+        names = "+".join(sorted(n for n, _ in w["klassen"]))
+        if stretches and stretches[-1][2] == names and w["start"] - stretches[-1][1] < 0.01:
+            stretches[-1][1] = w["ende"]
+        else:
+            stretches.append([w["start"], w["ende"], names])
+    return [event(a, "GERAEUSCH", "%s until %.1f" % (names, b)) for a, b, names in stretches if names]
+
+
 def events_of(anker, motion=None, text=None, shapes=(), folder=None, chapters=None):
     chapters = kapitel.finde(anker) if chapters is None else chapters
     events = (chapter_events(anker, chapters) + minute_events(anker) + cut_events(anker, folder) + speech_events(anker)
               + sound_events(anker) + picture_events(anker, motion) + text_events(text)
-              + shape_events(shapes, folder))
+              + shape_events(shapes, folder) + class_events(anker))
     return sorted(events, key=lambda e: (e[0], e[1] != "KAPITEL", e[1], e[2]))
 
 
@@ -290,6 +303,50 @@ def _says_something(value):
     return len(said.split()) >= 2 or len(NO_SPACES.findall(said)) >= 4
 
 
+SPEECH_PER_PART, MUSIC_LINES = 4, 80      # in the outline
+MUSIC_LINES_TALK, TALK_SHARE = 12, 0.15   # fewer music lines where this share of the video is speech
+SHORT_NOTE = ("# Outline; timeline.tsv has every event, pictures and end times at the same times: grep there. "
+              "Speech is read by a model and can be wrong.\n")
+
+
+def music_running(anker, t):
+    """False where key, parts or tempo at time t would describe speech or noise: the 5 min window is marked
+    unreliable, or the sound classes hear no music there. Not measured counts as music."""
+    ton = anker.get("ton") or {}
+    part = next((p for p in ton.get("abschnitte") or [] if p["start"] <= t < p["ende"]), None)
+    if (part or ton.get("musik") or {}).get("musik_zuverlaessig" if part else "zuverlaessig") is False:
+        return False
+    windows = anker.get("geraeusche")
+    if windows is None:
+        return True
+    return any(w["start"] <= t < w["ende"] and any(n in ("music", "singing") for n, _ in w["klassen"])
+               for w in windows)
+
+
+def _talk_share(anker):
+    ton = anker.get("ton") or {}
+    words = ton.get("woerter") or []
+    said = sum(end - start for s in ton.get("sprache") or [] if not s.get("gesungen")
+               for start, end, _ in _speech_parts(s, words))
+    return said / max(1.0, anker["video"]["dauer"])
+
+
+def _shortened(anker, e):
+    """An event of the outline without what timeline.tsv already says at the same time."""
+    t, kind, value, picture = e
+    if kind in ("SPRACHE", "GESANG"):
+        value = re.sub(r"^until [\d.]+ ", "", value)
+        main = (anker.get("ton") or {}).get("sprache_sprache") or "?"
+        value = value.replace("[%s] " % main, "", 1) if value.startswith("[%s] " % main) else value
+    elif kind == "KAPITEL":
+        value = value.partition(" (")[0]
+    elif kind == "PEGEL":
+        value = value.replace("loudest moment of this part, ", "loudest here, ").partition(" (")[0]
+    elif kind == "TAKT":
+        value = value.partition(" (")[0]
+    return (t, kind, value, picture if kind == "FORM" else "")
+
+
 def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
     """The events of timeline_kurz.tsv, at most `limit`: whole kinds in this order, the last one that no
     longer fits is thinned out evenly."""
@@ -301,9 +358,11 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
     for a, b in spans:
         inside = [e for e in events if a <= e[0] < b]
         spoken = [e for e in inside if e[1] in ("SPRACHE", "GESANG")]
-        first = next((e for e in spoken if _says_something(e[2])), spoken[0] if spoken else None)
-        if first:
-            speech_starts.append(first)
+        worth = [e for e in spoken if _says_something(e[2])]
+        if worth:       # the first one, then some spread over the rest of the part
+            speech_starts += [worth[0]] + _spread(worth[1:], SPEECH_PER_PART - 1)
+        elif spoken:
+            speech_starts.append(spoken[0])
         hz = loud.get("hz") or 10
         part = (loud.get("wert") or [])[int(a * hz):int(b * hz)]
         if part:
@@ -313,8 +372,11 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
                      for a, b in silences(anker, LONG_SILENCE_S)]
     chosen = []
     for group in ([e for e in events if e[1] == "KAPITEL"], [e for e in events if e[1] == "FORM"],
-                  speech_starts, long_silences, loudest, [e for e in events if e[1] == "MUSIK"],
-                  [e for e in events if e[1] == "TAKT"]):     # tempo changes last: there can be hundreds
+                  speech_starts, long_silences, loudest,
+                  _spread([e for e in events if e[1] == "MUSIK" and music_running(anker, e[0])],
+                          MUSIC_LINES_TALK if _talk_share(anker) >= TALK_SHARE else MUSIC_LINES),
+                  # tempo changes last: there can be hundreds
+                  [e for e in events if e[1] == "TAKT" and music_running(anker, e[0])]):
         chosen += _spread(group, limit - len(chosen))
     return sorted(chosen, key=lambda e: (e[0], e[1] != "KAPITEL", e[1], e[2]))
 
@@ -324,14 +386,23 @@ def table(events, note=NOTE):
                                    for t, kind, value, picture in events)
 
 
-def write(folder):
-    """Writes timeline.tsv and timeline_kurz.tsv; returns (all events, events of the outline, chapters)."""
+def short_table(anker, events):
+    """The outline: whole seconds and short values, every line costs the reader tokens."""
+    return HEADER + SHORT_NOTE + "".join("%s\t%d\t%s\t%s\t%s\n" % (clock(t)[:8], t, kind, value, picture)
+                                         for t, kind, value, picture in (_shortened(anker, e) for e in events))
+
+
+def write(folder, **measured):
+    """Writes timeline.tsv and timeline_kurz.tsv; returns (all events, events of the outline, chapters).
+    measured: motion=, text=, shapes= of this run, used instead of what lies in the folder."""
     anker, motion, text, shapes = load(folder)
+    motion, text = measured.get("motion", motion), measured.get("text", text)
+    shapes = measured.get("shapes", shapes)
     chapters = kapitel.finde(anker)
     events = events_of(anker, motion, text, shapes, folder, chapters)
     short = outline(anker, events, chapters)
-    for name, rows in (("timeline.tsv", events), ("timeline_kurz.tsv", short)):
-        (Path(folder) / name).write_bytes(table(rows).encode("utf-8"))
+    (Path(folder) / "timeline.tsv").write_bytes(table(events).encode("utf-8"))
+    (Path(folder) / "timeline_kurz.tsv").write_bytes(short_table(anker, short).encode("utf-8"))
     return events, short, chapters
 
 

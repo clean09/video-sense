@@ -239,12 +239,14 @@ def read_samples(path, info, times, engine):
                                interpolation=cv2.INTER_AREA)
             if (previous is None or small.shape != previous.shape
                     or np.mean(cv2.absdiff(small, previous) > 24) >= textbild.UNCHANGED):
-                heights = []
-                detections = textbild.recognise(engine, frame, cache, heights=heights)
+                boxes, tiles, small_text = textbild.detect_frame(engine, frame, original if scale < 1.0 else None)
+                boxes = [] if boxes is None else boxes
+                detections = textbild.recognise(engine, frame, cache, boxes=boxes)
                 # a single picture is cheap enough to always look for small print
-                if (scale < 1.0 and len(heights) <= textbild.SMALL_MAX_LINES
-                        and (len(times) == 1 or any(h < textbild.SMALL_TRIGGER for h in heights))):
-                    detections = detections + textbild.small_print(engine, original, tile_caches, detections)
+                if small_text or (len(times) == 1 and scale < 1.0 and len(boxes) <= textbild.SMALL_MAX_LINES):
+                    detections = detections + textbild.small_print(
+                        engine, original, tile_caches, detections,
+                        boxes=None if tiles is None else [[] if t is None else t for t in tiles])
                 previous = small
             samples.append((t, detections))
     return samples

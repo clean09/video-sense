@@ -84,12 +84,12 @@ with tempfile.TemporaryDirectory() as t:
     assert "cache: reused" not in out7, out7
 
 # A part that failed must not be cached: the next run has to try it again.
-import anker  # noqa: E402
 import bewegungsbild  # noqa: E402
 import klang  # noqa: E402
 import motion  # noqa: E402
 import musik  # noqa: E402
 import textbild  # noqa: E402
+import tonanalyse  # noqa: E402
 
 
 def kaputt(*a, **k):
@@ -98,7 +98,8 @@ def kaputt(*a, **k):
 
 def im_prozess(video, aus, ersetzt, *mehr):
     """erleben.main() in this process with some functions replaced; returns the printed text."""
-    standard = [(anker, "erkenne_sprache_woerter", lambda *a, **k: ([], None, [], None)),
+    standard = [(tonanalyse, "erste_runde", lambda *a, **k: ([], [])),
+                (tonanalyse, "gesang_runde", lambda audio, liste, woerter, *a, **k: (liste, woerter)),
                 (klang, "gehoert", lambda y, sr: ("a tone", "fake")), (klang, "hoer_modell_da", lambda: True)]
     alt, argv = {}, sys.argv
     for modul, name, neu in standard + ersetzt:
@@ -121,9 +122,9 @@ with tempfile.TemporaryDirectory() as t:
     video, aus = Path(t) / "clip.mp4", Path(t) / "aus"
     clip(video, "red")
     ausfaelle = {
-        "speech recognition": (anker, "erkenne_sprache_woerter", lambda *a, **k: ([], None, [], "boom")),
+        "speech recognition": (tonanalyse, "erste_runde", kaputt),
         "hidden shape search": (bewegungsbild, "versteckt", kaputt),
-        "music analysis": (musik, "analysiere", kaputt),
+        "music analysis": (musik, "messe", kaputt),
         # A real error inside musik.messe: analysiere() swallows it and only reports it in its note.
         "music analysis ": (musik, "_lies", kaputt),
         "motion timing": (motion, "analyse", kaputt),

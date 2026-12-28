@@ -6,6 +6,7 @@ times as things in the sound (onsets: beats, syllables, clicks).
 
 Flow:
   1. bild_ereignisse(klein, fps)  -> points in time when something starts in the picture
+     (in parts: bild_kurve() per section, bild_spitzen() over the whole video)
   2. ton_ereignisse(y, sr)        -> onset envelope + onset times
   3. passung(...)                 -> offset (cross-correlation), hits, random comparison, assessment
 
@@ -59,22 +60,32 @@ def schwellen_text():
 
 
 # ---------------------------------------------------------------- Picture events
-def bild_ereignisse(klein, fps):
-    """klein: (n, h, w, 3) uint8 images (all frames of the video), fps: frame rate.
-    Returns dict: zeiten (np.array, s), staerke (np.array), kurve (rise curve), hz (effective rate)."""
-    n = len(klein)
+def bild_kurve(klein, fps, versatz=0, ab=0):
+    """Picture difference between sampled frames, at most BILD_MAX_HZ per second.
+
+    klein may be a section of a video whose first frame is number `versatz`. Samples are the frames whose
+    number in the video is a multiple of the step, from local frame `ab` on; each value compares a sample
+    with the one before it (0 for the first). Returns (frame numbers in the video, differences, rate in Hz)."""
     schritt = max(1, int(math.ceil(fps / BILD_MAX_HZ - 1e-6)))
-    hz = fps / schritt
-    idx = np.arange(0, n, schritt)
-    if len(idx) < 3:
-        return {"zeiten": np.zeros(0), "staerke": np.zeros(0), "kurve": np.zeros(0), "hz": hz}
-    g = np.empty((len(idx),) + klein.shape[1:3], np.float32)
+    idx = np.arange(ab + (-(versatz + ab)) % schritt, len(klein), schritt)
+    d = np.zeros(len(idx), np.float32)
+    vorher = None
+    if len(idx) and idx[0] >= schritt:
+        vorher = klein[idx[0] - schritt].astype(np.float32).mean(axis=2)
     for k, i in enumerate(idx):
         grau = klein[i].astype(np.float32).mean(axis=2)
-        # smaller: 64 px long side is enough, also slightly smooth against compression noise
-        g[k] = grau
-    d = np.zeros(len(idx), np.float32)
-    d[1:] = np.abs(g[1:] - g[:-1]).mean(axis=(1, 2))
+        if vorher is not None:
+            d[k] = np.abs(grau - vorher).mean()
+        vorher = grau
+    return idx + versatz, d, fps / schritt
+
+
+def bild_spitzen(d, hz):
+    """Picture events from the difference curve of the whole video (bild_kurve), one value per 1/hz second.
+    Returns dict: zeiten (np.array, s), staerke (np.array), kurve (rise curve), hz (effective rate)."""
+    d = np.asarray(d, np.float32)
+    if len(d) < 3:
+        return {"zeiten": np.zeros(0), "staerke": np.zeros(0), "kurve": np.zeros(0), "hz": hz}
     # positive rise: onset, not duration
     rise = np.zeros_like(d)
     rise[1:] = np.maximum(0.0, d[1:] - d[:-1])
@@ -92,8 +103,14 @@ def bild_ereignisse(klein, fps):
             continue
         wahl.append(i)
     pk = np.array(wahl, dtype=int)
-    zeiten = idx[pk] / float(fps) if len(pk) else np.zeros(0)
+    zeiten = pk / float(hz) if len(pk) else np.zeros(0)
     return {"zeiten": zeiten, "staerke": rise[pk], "kurve": rise, "hz": hz}
+
+
+def bild_ereignisse(klein, fps):
+    """klein: (n, h, w, 3) uint8 images (all frames of the video), fps: frame rate. See bild_spitzen()."""
+    _, d, hz = bild_kurve(klein, fps)
+    return bild_spitzen(d, hz)
 
 
 # ---------------------------------------------------------------- Sound events

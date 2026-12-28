@@ -142,10 +142,11 @@ def _read_windows(path, start, end, step):
         errors.close()
 
 
-def fenster(wav, von=0.0, bis=None, schritt_s=STEP_S):
+def fenster(wav, von=0.0, bis=None, schritt_s=STEP_S, nur_lokal=False):
     """Sound classes per window of schritt_s seconds between von and bis (seconds; bis=None: to the end).
 
     Returns [{"start", "ende", "klassen": [(name, value), ...]}]; a window can have several classes or none.
+    nur_lokal=True never downloads the model.
     "silence" never comes together with another class. Returns None if the model cannot be loaded.
     Raises RuntimeError if the sound cannot be read (for example a video without audio).
     """
@@ -156,7 +157,7 @@ def fenster(wav, von=0.0, bis=None, schritt_s=STEP_S):
     def flush():
         if not pending:
             return True
-        model = klang._lade_modell()
+        model = klang._lade_modell(nur_lokal=True) if nur_lokal else klang._lade_modell()
         if model is None:
             return False
         text, other = _text_embeddings(*model)

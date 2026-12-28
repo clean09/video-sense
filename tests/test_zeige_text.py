@@ -82,6 +82,15 @@ class ShowText(unittest.TestCase):
         self.assertNotIn("Text read now", plain)
         self.assertNotIn("read coarsely", self.run_show("2-4"))
 
+    def test_small_print_is_searched_in_a_large_single_picture(self):
+        picture = np.zeros((1080, 1920, 3), np.uint8)       # nothing found in the shrunk picture
+        with mock.patch.object(zeige, "pictures", side_effect=lambda p, i, times, w: [picture] * len(times)), \
+                mock.patch.object(textbild, "small_print", return_value=[]) as small:
+            zeige.read_samples("x.mp4", {"breite": 1920}, [1.0], engine)
+            self.assertEqual(small.call_count, 1)
+            zeige.read_samples("x.mp4", {"breite": 1920}, [1.0, 1.5], engine)
+            self.assertEqual(small.call_count, 1)
+
     def test_without_rapidocr(self):
         self.assertIn(textbild.INSTALL, self.run_show("1", "--text", ocr=None))
 

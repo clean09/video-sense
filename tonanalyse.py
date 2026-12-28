@@ -4,13 +4,14 @@
 analysiere_ton() returns the same dict as anker.analysiere_ton(), plus
   "abschnitte": one entry per window of 300 s (tempo, key, music reliable, share of speech, loudness,
                 held tones), and "sprache" (language code) on every word and speech segment.
-Not used by anker.analysiere yet.
+With geraeusche=True, tracks of more than one window also get "geraeusche" (sound classes per 10 s,
+geraeusche.py); anker moves that key to the top level of anker.json.
 
 Beats and sound events are computed per window with 10 s of context on both sides and joined, so memory
 does not grow with a spectrogram of the whole track. Speech runs once over the whole track, one segment
 after the other. The second pass for sung lyrics (no voice filter) starts like in anker when there are
-almost no words, but only runs on the windows in which the music analysis heard a voice or music. Music
-windows run in parallel processes.
+almost no words, but only runs on the stretches in which geraeusche.py heard singing, or without it on the
+windows in which the music analysis heard a voice or music. Music windows run in parallel processes.
 
     python tonanalyse.py video.mp4 [out.json]
 """
@@ -20,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 import numpy as np
 
@@ -36,6 +38,7 @@ NAHT_GLEICH_S = 0.035       # two beats this close are the same beat
 STIMME_ANTEIL = 0.15        # voice according to the music analysis
 HALTE_ANTEIL = 0.20         # held tones
 PULS_MUSIK = 0.15           # pulse clarity
+GESANG_RAND_S = 2.0         # the sung stretches of geraeusche.py are widened by this for the second pass
 TEIL_S = 600.0              # speech: pieces of about this length, cut in a pause (memory grows with length)
 PAUSE_SUCHE_S = 20.0        # the pause is searched this far around the planned cut
 BLOCK = 4096                # RMS frames worked on at a time
@@ -202,16 +205,32 @@ def hat_stimme_oder_musik(eintrag):
             or bool(eintrag.get("zuverlaessig") and (eintrag.get("pulsklarheit") or 0) >= PULS_MUSIK))
 
 
-def gesang_runde(audio, liste, woerter, teile, fenster_musik):
+def gesang_stellen(spannen, laenge):
+    """The sung stretches widened by GESANG_RAND_S, overlapping ones joined."""
+    stellen = []
+    for a, e in spannen:
+        a, e = max(0.0, a - GESANG_RAND_S), min(laenge, e + GESANG_RAND_S)
+        if stellen and a <= stellen[-1][1]:
+            stellen[-1] = (stellen[-1][0], e)
+        else:
+            stellen.append((a, e))
+    return stellen
+
+
+def gesang_runde(audio, liste, woerter, teile, fenster_musik, gesungen=None):
     """Second pass without voice filter if the first found almost no words (sung voices drop out of it),
-    the same trigger as in anker. A single window: the whole track. Longer: only the windows with a voice or
-    music, one by one. Returns (liste, woerter)."""
+    the same trigger as in anker. A single window: the whole track. Longer: only the stretches `gesungen`
+    (from geraeusche.py; None = not measured, then the windows with a voice or music), one by one.
+    Returns (liste, woerter)."""
     if len(woerter) >= anker.SUNG_BELOW_WORDS:
         return liste, woerter
     neu_liste, neu_woerter = [], []
-    for k, (a, e) in enumerate(teile):
-        if len(teile) > 1 and not hat_stimme_oder_musik(fenster_musik[k] if fenster_musik else None):
-            continue
+    if len(teile) > 1 and gesungen is not None:
+        stellen = gesang_stellen(gesungen, teile[-1][1])
+    else:
+        stellen = [(a, e) for k, (a, e) in enumerate(teile) if len(teile) == 1
+                   or hat_stimme_oder_musik(fenster_musik[k] if fenster_musik else None)]
+    for a, e in stellen:
         ton = audio if len(teile) == 1 else audio[int(a * 16000):int(e * 16000)]
         segs, info = _whisper().transcribe(ton, vad_filter=False, beam_size=5, word_timestamps=True,
                                            temperature=anker.SUNG_TEMPERATURES)
@@ -230,6 +249,68 @@ def haupt_sprache(woerter):
     return max(zahl, key=zahl.get) if zahl else None
 
 
+# ---------------------------------------------------------------- Sound classes
+def _klassen_modell_ordner():
+    import klang
+    return os.path.join(klang.HF_CACHE, "models--" + klang.MODELL.replace("/", "--"))
+
+
+def klassen_modell_da():
+    """True if the CLAP model of geraeusche.py is completely on disk: the analysis never downloads it."""
+    snapshots = os.path.join(_klassen_modell_ordner(), "snapshots")
+    for stand in os.listdir(snapshots) if os.path.isdir(snapshots) else []:
+        def da(*namen):
+            return all(os.path.isfile(os.path.join(snapshots, stand, n)) for n in namen)
+        if (da("config.json", "preprocessor_config.json") and (da("pytorch_model.bin") or da("model.safetensors"))
+                and (da("tokenizer.json") or da("vocab.json", "merges.txt"))):
+            return True
+    return False
+
+
+def klassen_modell_unvollstaendig():
+    """True if a download of the model was started but files are missing."""
+    return os.path.isdir(_klassen_modell_ordner()) and not klassen_modell_da()
+
+
+class _Nebenher:
+    """Runs a function that never raises in a second thread; ergebnis() waits for it. The sound classes and
+    the speech model both release the interpreter, so they can work at the same time."""
+
+    def __init__(self, funktion, *args):
+        self.wert = None
+
+        def lauf():
+            self.wert = funktion(*args)
+
+        self.faden = threading.Thread(target=lauf)
+        self.faden.start()
+
+    def ergebnis(self):
+        self.faden.join()
+        return self.wert
+
+
+def geraeusch_fenster(wav):
+    """geraeusche.fenster() over the whole track, or None if the model is missing or fails. The model is
+    released afterwards: speech and music need the memory."""
+    if not klassen_modell_da():
+        return None
+    try:
+        import geraeusche
+        import klang
+        try:
+            ergebnis = geraeusche.fenster(wav, nur_lokal=True)
+        finally:
+            klang._MODELL.clear()
+        if ergebnis is None:
+            anker.AUSFAELLE.append("sound classes")
+        return ergebnis
+    except Exception as e:
+        print("Warnung: Geraeuschklassen fehlgeschlagen: %s" % e, file=sys.stderr)
+        anker.AUSFAELLE.append("sound classes")
+        return None
+
+
 # ---------------------------------------------------------------- Total
 def _anteil_sprache(liste, a, e):
     s = sum(max(0.0, min(x["ende"], e) - max(x["start"], a)) for x in liste if not x.get("gesungen"))
@@ -237,9 +318,11 @@ def _anteil_sprache(liste, a, e):
 
 
 def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, bewegung=None, musik=True,
-                   stuecke=None, mehrsprachig=True):
+                   stuecke=None, mehrsprachig=None, geraeusche=False):
     """Like anker.analysiere_ton (same dict, None without sound) plus "abschnitte".
-    stuecke: [(start, end), ...] in seconds for the windows; default 300 s windows over the whole track."""
+    stuecke: [(start, end), ...] in seconds for the windows; default 300 s windows over the whole track.
+    mehrsprachig: detect the language of every 30 s; default only for tracks of more than one window, a
+    single window is transcribed exactly like in anker."""
     import librosa
     import soundfile as sf
     tmp = tempfile.mkdtemp(prefix="ton_")
@@ -292,6 +375,10 @@ def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, beweg
             anker.AUSFAELLE.append("sound description")
         del y
 
+        if mehrsprachig is None:
+            mehrsprachig = len(teile) > 1
+        nebenher = _Nebenher(geraeusch_fenster, wav) if geraeusche and len(teile) > 1 else None
+
         liste, woerter, fehler, audio = [], [], None, None
         if sprache:
             try:
@@ -302,15 +389,21 @@ def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, beweg
                 print("Warnung: Spracherkennung nicht moeglich: %s" % e, file=sys.stderr)
                 fehler = " ".join(str(e).split())[:160] or type(e).__name__
 
+        klassen = nebenher.ergebnis() if nebenher else None     # before music, which needs the memory
+
         musik_feld, musik_hinweis = None, "aus (--ohne-musik)"
         if musik:
             if len(teile) > 1:
                 anker._WHISPER.clear()      # about 0.5 GB that the music processes need; reloaded if wanted
             gesprochen = [s for s in liste if not s.get("gesungen")] if sprache else None
-            if len(teile) == 1:
-                musik_feld, musik_hinweis = musik_modul.messe(wav, gesprochen)
-            else:
-                musik_feld, musik_hinweis = musik_modul.messe_fenster(wav, teile, gesprochen)
+            try:
+                if len(teile) == 1:
+                    musik_feld, musik_hinweis = musik_modul.messe(wav, gesprochen)
+                else:
+                    musik_feld, musik_hinweis = musik_modul.messe_fenster(wav, teile, gesprochen)
+            except Exception as e:      # the rest of the sound stays usable
+                print("Warnung: Musikanalyse fehlgeschlagen: %s" % e, file=sys.stderr)
+                musik_hinweis = "music analysis failed (%s)" % type(e).__name__
         fenster_musik = None
         if musik_feld:
             fenster_musik = musik_feld.get("fenster") or [{
@@ -326,9 +419,13 @@ def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, beweg
         elif str(musik_hinweis).startswith("music analysis failed"):
             anker.AUSFAELLE.append("music analysis")
 
-        if sprache and audio is not None:
+        if sprache and audio is not None and fehler is None:
             try:
-                liste, woerter = gesang_runde(audio, liste, woerter, teile, fenster_musik)
+                gesungen = None
+                if klassen is not None:
+                    from geraeusche import gesang_fenster
+                    gesungen = gesang_fenster(klassen)
+                liste, woerter = gesang_runde(audio, liste, woerter, teile, fenster_musik, gesungen)
             except Exception as e:
                 print("Warnung: Spracherkennung nicht moeglich: %s" % e, file=sys.stderr)
                 fehler = " ".join(str(e).split())[:160] or type(e).__name__
@@ -344,7 +441,7 @@ def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, beweg
                                "tonart": m.get("tonart"), "musik_zuverlaessig": m.get("zuverlaessig"),
                                "sprache_anteil": anker.r(_anteil_sprache(liste, a, e), 2) if sprache else None,
                                "lautheit_dbfs": anker.r(db, 1), "gehaltene_toene": m.get("gehaltene_anteil")})
-        return {
+        ergebnis = {
             "tempo_bpm": anker.r(tempo, 1) if tempo else None,
             "beats": [anker.r(t, 2) for t in beats],
             "lautstaerke": {"hz": anker.HZ, "wert": [anker.r(v, 3) for v in wert]},
@@ -362,6 +459,9 @@ def analysiere_ton(video, schnitte, dauer, sprache, bild=None, klang=True, beweg
             "musik_hinweis": musik_hinweis,
             "abschnitte": abschnitte,
         }
+        if klassen is not None:
+            ergebnis["geraeusche"] = klassen
+        return ergebnis
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

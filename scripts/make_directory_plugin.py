@@ -49,7 +49,7 @@ Claude cannot play a video. With video-sense it can still tell you how a video m
 2. The tool measures cuts, camera, motion, beat, music sections, speech and on-screen text, and saves a report with pictures.
 3. Claude reads the report, looks at the pictures and describes the video. It keeps apart what was measured, what it recognised and what it interprets.
 
-It needs a place where Claude can run local commands, such as Claude Code. It works best with short videos; above 15 minutes the tool stops unless you allow it.
+It needs a place where Claude can run local commands, such as Claude Code. It works best with short videos; long ones take much time and memory.
 
 ## Privacy
 

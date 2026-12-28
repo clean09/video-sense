@@ -186,8 +186,9 @@ def messe_fenster(wav, teile, sprache=None, schnell=True, arbeiter=None):
     ergebnisse = None
     if arbeiter > 1:
         from concurrent.futures import ProcessPoolExecutor
+        from stuecke import beende_mit_eltern
         try:
-            with ProcessPoolExecutor(arbeiter) as pool:
+            with ProcessPoolExecutor(arbeiter, initializer=beende_mit_eltern) as pool:
                 ergebnisse = list(pool.map(_messe_auftrag, auftraege))
         except Exception as e:  # no subprocesses here: one window after the other
             print("Warning: parallel music analysis not possible (%s)" % e, file=sys.stderr)

@@ -71,6 +71,10 @@ jobs:
           python tests/test_hoer.py
           python tests/test_musik.py
           python tests/test_tonanalyse.py
+          python tests/test_langreste.py
+          python tests/test_fremde_dateien.py
+          python tests/test_waisen.py
+          python tests/test_textbudget_lang.py
           python tests/test_geraeusche.py
           python tests/test_gesang.py
           python tests/test_zeit.py
@@ -81,18 +85,22 @@ jobs:
           python tests/test_bildstrom.py
           python tests/test_stuecke.py
           python tests/test_motion_lang.py
+          python tests/test_bildanalyse.py
+          python tests/test_uebersicht_scharf.py
           python tests/test_ui.py
           python tests/test_gesamtbild.py
           python tests/test_bewegungsbild.py
           python tests/test_wechselbild.py
           python tests/test_wandern.py
           python tests/test_textbild.py
+          python tests/test_text_budget.py
           python tests/test_kapitel.py
           python tests/test_zeitliste.py
           python tests/test_zeige.py
           python tests/test_zeige_text.py
           python tests/test_uebersicht.py
           python tests/test_show_followups.py
+          python tests/test_lang.py
           python ab/tests/test_geschmack.py
           python ab/tests/test_server.py
           python ab/tests/test_clips_schneiden.py

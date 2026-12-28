@@ -11,15 +11,46 @@ Usage:  python gesamtbild.py <video> <output-folder> [--tiles N]
 import json
 import os
 import sys
+import tempfile
+import zipfile
+import zlib
 
 import cv2
 import numpy as np
 
-from erleben import zeit
+import bildstrom
+import stuecke
 from scripts.bilddatei import schreibe_bild
 from scripts.videodatei import oeffne_video
 
 SCHRITTE_S = [0.1, 0.2, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 60]
+KACHEL_BREITE = 240
+SCHEIBE_HOEHE = 360
+
+
+def lange_seite(breite, hoehe, kachel_breite=KACHEL_BREITE, scheibe_hoehe=SCHEIBE_HOEHE):
+    """Long side to decode a breite x hoehe video at, so that neither the tiles nor the time slice lose
+    sharpness. An upright video is decoded at the tile width itself where that is high enough for the
+    slice; else at twice the tile width or more, because shrinking by less than half blurs."""
+    exakt = int(round(hoehe * kachel_breite / breite))
+    if hoehe > breite >= kachel_breite and exakt >= max(bildstrom.SEITE_GROSS, min(hoehe, scheibe_hoehe)):
+        return exakt
+    faktor = max(min(1.0, 2 * kachel_breite / breite), min(1.0, scheibe_hoehe / hoehe))
+    return max(bildstrom.SEITE_GROSS, int(np.ceil(max(breite, hoehe) * faktor - 1e-9)))
+
+
+def kachel(bild, breite, hoehe, kachel_breite=KACHEL_BREITE):
+    """One tile of the grid from a frame of a breite x hoehe video."""
+    ziel = max(1, int(kachel_breite * hoehe / breite))
+    if bild.shape[1] == kachel_breite and 0 <= bild.shape[0] - ziel <= 1:
+        return bild[:ziel].copy()       # already that size but for the rounded row: resampling would blur
+    return cv2.resize(bild, (kachel_breite, ziel), interpolation=cv2.INTER_AREA)
+
+
+def spalte(bild, scheibe_hoehe=SCHEIBE_HOEHE):
+    """The middle column of a frame at the height of the time slice, shape (scheibe_hoehe, 3)."""
+    mitte = bild.shape[1] // 2
+    return cv2.resize(bild[:, mitte:mitte + 1], (1, scheibe_hoehe), interpolation=cv2.INTER_AREA)[:, 0]
 
 
 def _schritt(dauer, kacheln):
@@ -30,40 +61,113 @@ def _schritt(dauer, kacheln):
     return dauer / kacheln
 
 
-def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_breite=240, scheibe_hoehe=360, *, dauer=None):
+def _ziel_nummern(dauer, fps, kacheln):
+    """[frame number] of the tiles: the first frame from each target time on (within half a frame)."""
+    nummern = []
+    for ziel in np.arange(0, dauer, _schritt(dauer, kacheln)):
+        k = max(0, int(np.ceil(ziel * fps - 0.5 - 1e-9)))
+        nummern.append(max(k, nummern[-1] + 1) if nummern else k)    # one tile per frame at most
+    return nummern
+
+
+def kachel_nummern(dauer, fps, anzahl_bilder, kacheln=80):
+    """The frames gesamtbild() shows by default, for a caller that decodes the video anyway."""
+    return [k for k in _ziel_nummern(dauer, fps, kacheln) if k < anzahl_bilder]
+
+
+def _uebersicht_datei(ordner):
+    return os.path.join(str(ordner), "stuecke", "uebersicht.npz")
+
+
+def speichere_uebersicht(video, ordner, fps, spalten, kacheln):
+    """Keeps the middle column (spalte()) of every frame and the tiles {number: kachel()} for the next
+    gesamtbild()."""
+    pfad = _uebersicht_datei(ordner)
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    nummern = sorted(kacheln)
+    nummer, temp = tempfile.mkstemp(dir=os.path.dirname(pfad), suffix=".tmp")
+    try:        # in one step: an interrupted run leaves no half file behind
+        with os.fdopen(nummer, "wb") as datei:
+            np.savez(datei, kennung=stuecke.datei_kennung(str(video)), fps=fps, spalten=spalten,
+                     nummern=np.array(nummern, dtype=int), bilder=np.stack([kacheln[k] for k in nummern]))
+        os.replace(temp, pfad)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
+def _lade_uebersicht(video, ordner, kacheln, kachel_breite):
+    """(fps, columns, {number: tile frame}) left by the analysis of this very file, else None. Used once."""
+    pfad = _uebersicht_datei(ordner)
+    try:
+        with open(pfad, "rb") as datei, np.load(datei) as d:   # np.load(path) leaks the handle if damaged
+            if str(d["kennung"]) != stuecke.datei_kennung(str(video)):
+                return None
+            fps, spalten = float(d["fps"]), d["spalten"]
+            bilder = dict(zip(d["nummern"].tolist(), d["bilder"]))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+        try:
+            os.remove(pfad)         # damaged: the video is decoded again
+        except OSError:
+            pass
+        return None
+    if not all(k in bilder and bilder[k].shape[1] >= kachel_breite
+               for k in kachel_nummern(len(spalten) / fps, fps, len(spalten), kacheln)):
+        return None
+    try:
+        os.remove(pfad)
+        os.rmdir(os.path.dirname(pfad))
+    except OSError:
+        pass
+    return fps, spalten, bilder
+
+
+def _dekodiere(video, ziel, kachel_breite, scheibe_hoehe):
+    """(columns, {number: tile}) from one pass over the video."""
+    info = bildstrom.info(str(video))
+    breite, hoehe = info["breite"], info["hoehe"]
+    seite = lange_seite(breite, hoehe, kachel_breite, scheibe_hoehe)
+    spalten, bilder, k = [], {}, 0
+    ziel = set(ziel)
+    for block in bildstrom.bloecke(str(video), seite=seite, block=16, genau=False):
+        for bild in block.bgr:
+            spalten.append(spalte(bild, scheibe_hoehe))
+            if k in ziel:
+                bilder[k] = kachel(bild, breite, hoehe, kachel_breite)
+            k += 1
+    return (np.stack(spalten) if spalten else np.zeros((0, scheibe_hoehe, 3), np.uint8)), bilder
+
+
+def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_breite=KACHEL_BREITE,
+               scheibe_hoehe=SCHEIBE_HOEHE, *, dauer=None):
     """Use the measured duration from anker when the container has no frame count."""
     os.makedirs(ordner, exist_ok=True)
     if dauer is not None and dauer <= 0:
         dauer = None
-    cap, fps, n = oeffne_video(video, bis=dauer)
-    if n > 0 or dauer is None:
-        dauer = n / fps
-    if dauer <= 0:
+    from erleben import zeit
+    fertig = _lade_uebersicht(video, ordner, kacheln, kachel_breite)
+    if fertig:
+        fps, saeulen, alle = fertig
+        dauer = len(saeulen) / fps
+    else:
+        cap, fps, n = oeffne_video(video, bis=dauer)
         cap.release()
-        return None
+        if n > 0 or dauer is None:
+            dauer = n / fps
+        if dauer <= 0:
+            return None
+        saeulen, alle = _dekodiere(video, _ziel_nummern(dauer, fps, kacheln), kachel_breite, scheibe_hoehe)
     schritt = _schritt(dauer, kacheln)
-    ziele = list(np.arange(0, dauer, schritt))
+    nummern = [k for k in _ziel_nummern(dauer, fps, kacheln) if k in alle]
     schnitte = sorted(schnitte or [])
-
-    bilder, zeiten, spalten_scheibe = [], [], []
-    k = 0
-    i_ziel = 0
-    while True:
-        ok, bild = cap.read()          # read sequentially: more accurate and faster than seeking
-        if not ok:
-            break
-        t = k / fps
-        h, b = bild.shape[:2]
-        spalten_scheibe.append(cv2.resize(bild[:, b // 2:b // 2 + 1], (1, scheibe_hoehe), interpolation=cv2.INTER_AREA))
-        if i_ziel < len(ziele) and t + 0.5 / fps >= ziele[i_ziel]:
-            hk = int(kachel_breite * h / b)
-            bilder.append(cv2.resize(bild, (kachel_breite, hk), interpolation=cv2.INTER_AREA))
-            zeiten.append(t)
-            i_ziel += 1
-        k += 1
-    cap.release()
-    if not bilder:
+    if not nummern:
         return None
+    zeiten = [k / fps for k in nummern]
+    h, b = alle[nummern[0]].shape[:2]
+    bilder = [cv2.resize(alle[k], (kachel_breite, int(kachel_breite * h / b)), interpolation=cv2.INTER_AREA)
+              for k in nummern]
 
     # grid
     hk = bilder[0].shape[0]
@@ -94,8 +198,10 @@ def gesamtbild(video, ordner, schnitte=None, kacheln=80, spalten=10, kachel_brei
     schreibe_bild(pfad_raster, np.vstack([kopf, raster]))
 
     # time slice: bring to at most 2400 px width, cuts as red marks on top
-    scheibe = np.hstack(spalten_scheibe)
+    scheibe = saeulen.transpose(1, 0, 2)
     breite = min(2400, max(600, scheibe.shape[1]))
+    # One direction at a time: INTER_AREA only averages when neither side grows.
+    scheibe = cv2.resize(scheibe, (breite, scheibe.shape[0]), interpolation=cv2.INTER_AREA)
     scheibe = cv2.resize(scheibe, (breite, scheibe_hoehe), interpolation=cv2.INTER_AREA)
     leiste = np.full((40, breite, 3), 20, np.uint8)
     for s in schnitte:

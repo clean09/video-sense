@@ -9,7 +9,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - `scripts/export.py --format edl`: write the scene cut list as a CMX3600 EDL (`schnitte.edl`) for Premiere Pro and DaVinci Resolve.
 - `run.py show <output folder> <time|from-to>` (`scripts/zeige.py`): pictures from the original video at a time or over a range, with the measured facts there; `--text` reads the on-screen text there again.
 - `run.py batch` ends with one overview of all videos, `uebersicht.md` and `uebersicht.jpg` (`scripts/uebersicht.py`).
+- Long videos end to end: the sound is measured over the whole length (speech with the language per part, music in windows) with sound classes per 10 s (speech, singing, music, silence); from 10 minutes on the report is a short head with a chapter table, an honest list of what was not measured and a few speech lines per chapter, plus `timeline.tsv`; over 10 minutes the video model is not run; an interrupted run is resumed.
+- On-screen text is read about twice as fast on videos of any length, with the same result. Videos up to 35 minutes are read completely. Longer ones have a time budget (`textbild.py --budget`, 600 s; 0 = no limit; `--text-budget` in `erleben.py`): when it would run over, small print is read less often and samples are taken further apart, and the report says so.
 - `run.py timeline <output folder>` (`zeitliste.py`): a searchable `timeline.tsv` of everything measured and a `timeline_kurz.tsv` outline of at most 300 lines, with chapters for videos from 10 minutes (`kapitel.py`).
+- Long videos: the picture is measured in sections of a few minutes, in parallel and resumable after an interruption; the 15-minute limit is now a 6-hour safety limit.
 - `sammelbild.jpg`: the whole video in one picture of at most 1.2 MP, listed first under "Look at" in "At a glance".
 - Sparing use for AI readers: the console is short (`--verbose` shows progress), long tables moved to the end of the report, guides say to read only the head.
 - Singing that the voice filter removes is transcribed in a second pass and marked "sung (lyrics, uncertain)".

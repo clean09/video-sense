@@ -18,17 +18,19 @@ import math
 import os
 import re
 import shutil
-import stat
 import sys
 import time
 from pathlib import Path
+
+import stuecke
 
 PROJEKT = Path(__file__).resolve().parent
 WURZEL = Path(os.environ.get("VIDEO_SENSE_OUT") or PROJEKT / "ausgabe")
 BEHALTEN = {"bericht.md", "anker.json", "quelle.json", "motion.json", "motion.md"}
 EIGENE_DATEIEN = BEHALTEN | {"cache.json", "strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png",
                              "sammelbild.jpg"}
-EIGENE_ORDNER = {"streifen", "uebergaenge", "spuren", "bewegungsbilder"}
+EIGENE_ORDNER = {"streifen", "uebergaenge", "spuren", "bewegungsbilder",
+                 "stuecke"}       # section cache of an interrupted run (bildanalyse.py)
 # textbild.py: the report points to the proof pictures, so --nur-bilder keeps text_belege
 BEHALTEN |= {"text.json", "text.md", "text_belege"}
 EIGENE_DATEIEN |= {"text.json", "text.md", "text_uebersicht.jpg"}
@@ -42,6 +44,10 @@ ZEIGE_BILD = re.compile(r"zeige_\d+\.\d\d(-\d+\.\d\d)?\.jpg")
 # The overview of a batch run (scripts/uebersicht.py); these names count only if ist_uebersicht() says so.
 BEHALTEN |= {"uebersicht.md"}
 UEBERSICHT_DATEIEN = {"uebersicht.md", "uebersicht.jpg"}
+
+
+# erleben.py: which stages of an unfinished run are done
+EIGENE_DATEIEN |= {"stand.json"}
 
 
 def groesse(p):
@@ -97,7 +103,7 @@ def eigene(p):
     geladen = (p / "quelle.txt").is_file()  # nur bei einer URL: dann ist quelle.* der Download
     namen = EIGENE_DATEIEN | (UEBERSICHT_DATEIEN if ist_uebersicht(p) else set())
     for f in p.iterdir():
-        if ist_link(f):  # Video Sense legt keine Links an
+        if stuecke.ist_link(f):  # Video Sense legt keine Links an
             continue
         if f.is_dir():
             if f.name in EIGENE_ORDNER:
@@ -106,16 +112,10 @@ def eigene(p):
             yield f
 
 
-def ist_link(p):
-    """Symlink oder Windows-Junction (die is_symlink() nicht meldet)."""
-    tag = getattr(os.lstat(p), "st_reparse_tag", 0)
-    return p.is_symlink() or bool(tag) and tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
-
-
 def leere_zeige(ordner):
     """Loescht die Bilder von zeige.py; eigene Dateien und dann auch der Ordner bleiben."""
     for f in list(ordner.iterdir()):
-        if ZEIGE_BILD.fullmatch(f.name) and not ist_link(f) and f.is_file():
+        if ZEIGE_BILD.fullmatch(f.name) and not stuecke.ist_link(f) and f.is_file():
             f.unlink()
     if not any(ordner.iterdir()):
         ordner.rmdir()
@@ -130,7 +130,9 @@ def loesche(p, nur_bilder=False):
     for f in list(eigene(p)):
         if nur_bilder and f.name in BEHALTEN:
             continue
-        if not f.is_dir():
+        if f.name == "stuecke" and f.is_dir():
+            stuecke.raeume(f)           # only our own files in it
+        elif not f.is_dir():
             f.unlink()
         elif f.name == "zeige":
             leere_zeige(f)

@@ -100,7 +100,7 @@ class Timeline(unittest.TestCase):
             segment["text"] = "これは日本語の文章です。"
         self.save("anker.json", data)
         _, short, chapters = zeitliste.write(self.folder)
-        self.assertEqual(sum(x[1] == "SPRACHE" for x in short), len(chapters))
+        self.assertEqual(sum(x[1] == "SPRACHE" for x in short), zeitliste.SPEECH_PER_PART * len(chapters))
 
     def test_long_speech_is_split_without_losing_words(self):
         words = [{"start": float(t), "ende": t + 0.5, "wort": " word%d" % t} for t in list(range(10, 20)) + list(range(40, 120))]

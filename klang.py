@@ -114,7 +114,7 @@ def messwerte(y, sr, ton_ereignisse_zahl=None, dauer=None):
 
 
 # ---------------------------------------------------------------- CLAP
-def _lade_modell():
+def _lade_modell(nur_lokal=False):
     if "m" in _MODELL:
         return _MODELL["m"]
     if _MODELL.get("fehler"):
@@ -127,12 +127,21 @@ def _lade_modell():
         except Exception:
             pass
         os.makedirs(HF_CACHE, exist_ok=True)
+        vorher = os.environ.get("DISABLE_SAFETENSORS_CONVERSION")
+        if nur_lokal:   # else transformers asks the Hub for converted weights, despite local_files_only
+            os.environ["DISABLE_SAFETENSORS_CONVERSION"] = "1"
         try:   # local files first, so nothing goes online if the model is already there
             proz = ClapProcessor.from_pretrained(MODELL, cache_dir=HF_CACHE, local_files_only=True)
             mod = ClapModel.from_pretrained(MODELL, cache_dir=HF_CACHE, local_files_only=True)
-        except Exception:
+        except Exception as e:
+            if nur_lokal:       # no download, and a later call may still do one
+                print("Warning: sound model incomplete: %s" % e, file=sys.stderr)
+                return None
             proz = ClapProcessor.from_pretrained(MODELL, cache_dir=HF_CACHE)
             mod = ClapModel.from_pretrained(MODELL, cache_dir=HF_CACHE)
+        finally:
+            if nur_lokal and vorher is None:
+                os.environ.pop("DISABLE_SAFETENSORS_CONVERSION", None)
         mod.eval()
         _MODELL["m"] = (mod, proz)
         return _MODELL["m"]
