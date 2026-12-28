@@ -27,7 +27,7 @@ python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 ```
 
 - About 45 to 60 s for a short reel on a full run without the video model, no GPU; a repeat run from the cache takes a few seconds. The console is short: duration, `BERICHT: <folder>/bericht.md`, the folder size; `--verbose` shows progress.
-- Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--ohne-musik` / `--no-music` (skip music analysis), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`, `--fresh` / `--neu` (ignore the cache).
+- Options: `--no-speech` / `--ohne-sprache` (no transcript), `--no-listening` / `--ohne-klang` (no listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--ohne-musik` / `--no-music` (skip music analysis), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 6 hours anyway), `--song "Title - Artist"`, `--out` / `--ausgabe <dir>`, `--fresh` / `--neu` (ignore the cache).
 - Asking again about a video already analysed is fast: the same video with the same options reuses the stored measurement (`cache: reused <folder>`). For links, platform subtitles appear under "Platform subtitles" next to Whisper's transcript.
 - `--measure-only` is the English name of `--nur-anker`. Without it the local video model watches too; you can then ask it a question with `--question` / `--frage`.
 - Links need `yt-dlp`. Without it the tool says so; ask the user for the file instead.
@@ -83,7 +83,7 @@ Rules:
 - No moving picture: motion is reconstructed from frame sequences and numbers. Scenes under 0.3 s may slip through; look at `uebergaenge/`.
 - Listening is measured, not heard: beat, loudness, words, sections, drops and breaks, key (unsure under 30 s), mood estimate. Timbre and instruments in detail: unknown.
 - On-screen text is read by OCR: decorative, thin, moving or very small type can be misread or missed, and the layer (overlay or scene) is a guess. The pictures are authoritative.
-- Videos over 15 minutes stop unless `--allow-long` is passed (memory); music is analysed for the first 5 minutes only.
+- Long videos take long and need much memory for sound and on-screen text (`--no-text` helps); music is analysed for the first 5 minutes only.
 - Hidden shapes (numbers measured on generated test videos): solid shapes 0.88-0.99 overlap (IoU); text reliable from ~60 px letter height, 0.66-0.81 at 30 px; lines thinner than 10 px ~0.6; flicker in alternating phase is lost if the recording has fewer frames per second than the flicker; no false alarms on 37 ordinary short videos, but heavy compression (crf 32+) and weak flicker count as "not hidden" although something is there.
 - Developed and tested on Windows; macOS/Linux paths are written to work but have had less testing.
 

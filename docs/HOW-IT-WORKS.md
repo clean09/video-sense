@@ -51,7 +51,7 @@ It also does not hear the music: it knows tempo, loudness, sections and a rough 
 
 ## Current limits
 
-- Videos longer than 15 minutes are stopped, because they need a lot of memory (`--allow-long` overrides this).
+- The picture of a long video is measured in sections of a few minutes. Sound and on-screen text still take much time and memory on long videos; above 6 hours the run stops (`--allow-long` overrides this).
 - Music is analysed for the first 5 minutes only.
 - OCR can miss or misread decorative, thin, moving or very small type.
 - Scenes shorter than about 0.3 s can slip through.

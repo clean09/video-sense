@@ -8,6 +8,7 @@ Schreibt anker.json, zeitachse.png, streifen/, uebergaenge/, spuren/ in den Ausg
 """
 import os
 import sys
+import bisect
 import json
 import math
 import time
@@ -42,7 +43,7 @@ HALT_DIFF = 0.4          # mean grey difference below which two frames show the 
 MAX_HALT_S = 0.15        # longest hold that is skipped (on 3s at 24 fps is 0.125 s)
 # Why a camera section has no confidence value (0 = a transform was fitted)
 OHNE_FIT = {1: "no texture", 2: "solid background", 3: "not measured"}
-MAX_DAUER_S = 15 * 60    # laengere Videos: Abbruch vor dem Einlesen (Speicher); --erlaube-lang uebergeht das
+MAX_DAUER_S = 6 * 3600   # Speicher-Notbremse: Abbruch vor dem Einlesen; --erlaube-lang uebergeht das
 
 
 class VideoZuLang(Exception):
@@ -196,11 +197,17 @@ def _changes_spread(before, after):
 
 def erkenne_schnitte(klein, fps):
     """Gibt (Schnitt-Bildindizes, d) zurueck; Index = erstes Bild der neuen Szene."""
+    kand, blitze, d = schnitt_kandidaten(klein, fps)
+    return waehle_schnitte(kand, d[kand] if kand else [], blitze, fps), d
+
+
+def schnitt_kandidaten(klein, fps):
+    """(candidate frames, flashes as (first, back), d): everything that only needs the frames nearby."""
     n = len(klein)
     d = np.zeros(n, dtype=np.float32)
     hd = np.zeros(n, dtype=np.float32)
     if n < 2:
-        return [], d
+        return [], [], d
     hist_alt = None
     for i in range(n):
         hs = []
@@ -248,15 +255,29 @@ def erkenne_schnitte(klein, fps):
         if nachbarn >= 0.7 * d[i] and _camera_match(a, b) >= CAMERA_MIN_MATCH:
             continue
         kand.append(i)
-    kand = [i for i in kand if not any(start < i <= end for start, end in blitze)]
-    kand.sort(key=lambda i: -d[i])
+    return kand, blitze, d
+
+
+def waehle_schnitte(kand, staerke, blitze, fps):
+    """Cuts among the candidates of the whole video: none inside a flash, the strongest first, not closer
+    together than MIN_SCHNITT_ABSTAND."""
+    nach_start = sorted(blitze)
+    starts = [a for a, _ in nach_start]
+    bis = list(np.maximum.accumulate([b for _, b in nach_start])) if nach_start else []
+
+    def im_blitz(i):
+        k = bisect.bisect_left(starts, i)        # flashes that began before frame i
+        return k > 0 and i <= bis[k - 1]
+
     abstand = int(math.ceil(MIN_SCHNITT_ABSTAND * fps))
     gewaehlt = []
-    for i in kand:
-        if all(abs(i - j) >= abstand for j in gewaehlt):
-            gewaehlt.append(i)
-    gewaehlt.sort()
-    return gewaehlt, d
+    for _, i in sorted((-s, i) for i, s in zip(kand, staerke)):
+        if im_blitz(i):
+            continue
+        k = bisect.bisect_left(gewaehlt, i)
+        if (k == 0 or i - gewaehlt[k - 1] >= abstand) and (k == len(gewaehlt) or gewaehlt[k] - i >= abstand):
+            gewaehlt.insert(k, i)
+    return gewaehlt
 
 
 # ----------------------------------------------------------------------------
@@ -346,8 +367,15 @@ def berechne_bewegung(klein, fps, szenen_fr):
     Farneback flow gives the motion energy; the camera (tx, ty, zoom, rot) comes from a robust fit to DIS flow.
     """
     n = len(klein)
-    dauer = n / fps
-    nb = max(1, int(math.ceil(dauer * HZ - 1e-6)))
+    nb = max(1, int(math.ceil(n / fps * HZ - 1e-6)))
+    return bewegung_werte(klein, fps, szenen_fr, range(nb), n)
+
+
+def bewegung_werte(klein, fps, szenen_fr, ks, n, versatz=0):
+    """The values of berechne_bewegung() for the samples `ks`, one entry each. klein may be a section of
+    the video: its first frame is number `versatz`, n counts the frames of the video, and szenen_fr and the
+    sample numbers refer to the whole video."""
+    nb = len(ks)
     s = max(1, int(round(fps / 20.0)))
     max_halt = max(1, int(round(MAX_HALT_S * fps)))
     lang = float(max(klein.shape[1], klein.shape[2]))
@@ -369,16 +397,16 @@ def berechne_bewegung(klein, fps, szenen_fr):
 
     def g(i):
         if i not in cache:
-            cache[i] = cv2.cvtColor(klein[i], cv2.COLOR_BGR2GRAY)
+            cache[i] = cv2.cvtColor(klein[i - versatz], cv2.COLOR_BGR2GRAY)
             if len(cache) > 12:
                 cache.pop(next(iter(cache)))
         return cache[i]
 
-    for k in range(nb):
+    for j, k in enumerate(ks):
         tc = (k + 0.5) / HZ
         fc = min(n - 1, int(tc * fps))
-        m = max(i for i, st in enumerate(starts) if st <= fc)
-        szene_von_bin[k] = m
+        m = bisect.bisect_right(starts, fc) - 1
+        szene_von_bin[j] = m
         ss, se = szenen_fr[m]
         fi = int(round(tc * fps - s / 2.0))
         fi = max(fi, ss)
@@ -399,22 +427,22 @@ def berechne_bewegung(klein, fps, szenen_fr):
         top = np.partition(flach, ab95)[ab95:]
         roh = 0.5 * (float(mag.mean()) + float(top.mean() if len(top) else 0.0))
         speed = roh / lang / dt
-        energie[k] = 1.0 - math.exp(-speed / 0.35)
+        energie[j] = 1.0 - math.exp(-speed / 0.35)
         dx, dy, skala, winkel, anteil, zellen = schaetze_kamera(g(fi), g(fj), punkte, dis)
         # On an unchanged solid canvas only objects move, not the camera.
         flaeche = ist_einfarbige_flaeche(g(fi).astype(np.int16), g(fj).astype(np.int16))
-        ohne_fit[k] = 1 if anteil is None else (2 if flaeche else 0)
-        if not ohne_fit[k]:
-            tx[k] = dx / lang / dt
-            ty[k] = dy / lang / dt
-            zoom[k] = (skala - 1.0) / dt
-            rot[k] = winkel / dt
-            vertrauen[k] = anteil
-            bewegt = (math.hypot(tx[k], ty[k]) > SCHWENK_SCHWELLE or abs(zoom[k]) > ZOOM_SCHWELLE
-                      or abs(rot[k]) > DREH_SCHWELLE)
+        ohne_fit[j] = 1 if anteil is None else (2 if flaeche else 0)
+        if not ohne_fit[j]:
+            tx[j] = dx / lang / dt
+            ty[j] = dy / lang / dt
+            zoom[j] = (skala - 1.0) / dt
+            rot[j] = winkel / dt
+            vertrauen[j] = anteil
+            bewegt = (math.hypot(tx[j], ty[j]) > SCHWENK_SCHWELLE or abs(zoom[j]) > ZOOM_SCHWELLE
+                      or abs(rot[j]) > DREH_SCHWELLE)
             # No common motion at all, or motion that only one small textured area supports.
-            sicher[k] = anteil >= MIN_INLIER and (zellen >= MIN_ZELLEN or not bewegt)
-        gueltig[k] = True
+            sicher[j] = anteil >= MIN_INLIER and (zellen >= MIN_ZELLEN or not bewegt)
+        gueltig[j] = True
     return {"energie": energie, "tx": tx, "ty": ty, "zoom": zoom, "rot": rot, "vertrauen": vertrauen,
             "sicher": sicher, "ohne_fit": ohne_fit, "gueltig": gueltig, "szene_von_bin": szene_von_bin, "nb": nb}
 
@@ -427,6 +455,10 @@ def fuelle_ungueltige(bew):
             continue
         m = bew["szene_von_bin"][k]
         for dist in range(1, nb):
+            # Scene numbers only grow: once both sides have left the scene there is nothing to find.
+            if ((k - dist < 0 or bew["szene_von_bin"][k - dist] != m)
+                    and (k + dist >= nb or bew["szene_von_bin"][k + dist] != m)):
+                break
             for kk in (k - dist, k + dist):
                 if 0 <= kk < nb and bew["gueltig"][kk] and bew["szene_von_bin"][kk] == m:
                     for key in ("energie", "tx", "ty", "zoom", "rot", "vertrauen", "sicher", "ohne_fit"):
@@ -1022,6 +1054,24 @@ def zeichne_zeitachse(pfad, d, mitte_thumbs, kamera_art):
     plt.close(fig)
 
 
+def zeichne_auftrag(ordner, art, nr, idx, meta, bilder, fps):
+    """One strip, transition or motion trail; meta: see the job list in _messe()."""
+    if art == "streifen":
+        a, b = meta
+        kopf = "Szene %02d  %.2f-%.2fs  (%d Bilder)" % (nr, a, b, len(idx))
+        speichere_jpg(os.path.join(ordner, "streifen", "szene_%02d.jpg" % nr),
+                      raster(bilder, ["%.2fs" % (q / fps) for q in idx], kopf))
+    elif art == "uebergang":
+        mark = [k for k, q in enumerate(idx) if q == meta]
+        kopf = "Schnitt %02d bei %.2fs  (Bild mit rotem Rand = erstes Bild der neuen Szene)" % (nr, meta / fps)
+        speichere_jpg(os.path.join(ordner, "uebergaenge", "schnitt_%02d.jpg" % nr),
+                      raster(bilder, ["%.3fs" % (q / fps) for q in idx], kopf, spalten=len(idx), markiert=mark))
+    else:
+        a, b = meta
+        speichere_jpg(os.path.join(ordner, "spuren", "szene_%02d.jpg" % nr),
+                      spur_bild(bilder, [q / fps for q in idx], nr, a, b))
+
+
 # ----------------------------------------------------------------------------
 # Hauptfunktion
 # ----------------------------------------------------------------------------
@@ -1045,12 +1095,20 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
                     os.remove(os.path.join(p, f))
         os.makedirs(p, exist_ok=True)
 
-    klein, fps, breite, hoehe = lies_klein(video, info["fps"])
-    n = len(klein)
-    dauer = n / fps
+    import bildanalyse
 
-    # --- Schnitte, Szenen
-    cuts, dscore = erkenne_schnitte(klein, fps)
+    with bildanalyse.Analyse(video, ausgabeordner, info) as bild_analyse:
+        ergebnis = _messe(video, ausgabeordner, info, bild_analyse, sprache, klang, musik)
+    ergebnis["_laufzeit_s"] = round(time.time() - t0, 1)
+    return ergebnis
+
+
+def _messe(video, ausgabeordner, info, bild_analyse, sprache, klang, musik):
+    m = bild_analyse.messen()
+    fps, breite, hoehe, n = m["fps"], m["breite"], m["hoehe"], m["n"]
+    dauer = n / fps
+    cuts, dscore, bew = m["schnitte"], m["d"], m["bewegung"]
+
     grenzen = [0] + cuts + [n]
     szenen_fr = [(grenzen[i], grenzen[i + 1]) for i in range(len(grenzen) - 1)]
     szenen_zeit = [(a / fps, b / fps) for a, b in szenen_fr]
@@ -1070,32 +1128,33 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
                 "kuerzeste": r(durs.min()), "laengste": r(durs.max()), "einschaetzung": einsch}
 
     # --- Bewegung
-    bew = berechne_bewegung(klein, fps, szenen_fr)
     fuelle_ungueltige(bew)
     art, tsp = bestimme_kamera(bew)
     kam_abschn = kamera_abschnitte(bew, art, tsp, szenen_zeit)
-    for kz in kam_abschn:
-        if kz["art"] == "wackeln":
-            hz, staerke = wackel_werte(klein, fps, int(round(kz["start"] * fps)), min(n, int(round(kz["ende"] * fps))))
-            kz["wackeln_hz"], kz["wackeln_staerke"] = r(hz, 1), r(staerke, 4)
+    wackeln = [kz for kz in kam_abschn if kz["art"] == "wackeln"]
+    wackel_ergebnis = bild_analyse.wackeln([(int(round(kz["start"] * fps)), min(n, int(round(kz["ende"] * fps))))
+                                            for kz in wackeln])
     energie = bew["energie"]
     pro_szene = []
+    farben = bild_analyse.farben(szenen_fr)
+    # Samples and camera sections are in time order: each scene takes its own range instead of searching all.
+    bis_bin = np.searchsorted(bew["szene_von_bin"], np.arange(len(szenen_fr) + 1))
+    mitten = [(kz["start"] + kz["ende"]) / 2 for kz in kam_abschn]
     for i, ((a, b), (ta, tb)) in enumerate(zip(szenen_fr, szenen_zeit)):
-        ks = [k for k in range(bew["nb"]) if bew["szene_von_bin"][k] == i]
-        s = energie[ks] if ks else np.zeros(0)
+        k0, k1 = int(bis_bin[i]), int(bis_bin[i + 1])
+        s = energie[k0:k1]
         if len(s):
-            kp = ks[int(np.argmax(s))]
+            kp = k0 + int(np.argmax(s))
             spitze, spitze_zeit = float(s.max()), (kp + 0.5) / HZ
             spitze_zeit = min(max(spitze_zeit, ta), tb)
         else:
             spitze, spitze_zeit = 0.0, ta
         # Kamera der Szene: nach Dauer ueberwiegende Art, "stand" wenn < 30 % bewegt
         dauern = {}
-        for kz in kam_abschn:
-            # By the middle: start and end are rounded, so the last section can end just after tb
-            # (the whole scene was then reported as still).
-            if ta <= (kz["start"] + kz["ende"]) / 2 < tb:
-                dauern[kz["art"]] = dauern.get(kz["art"], 0.0) + kz["ende"] - kz["start"]
+        # By the middle: start and end are rounded, so the last section can end just after tb
+        # (the whole scene was then reported as still).
+        for kz in kam_abschn[bisect.bisect_left(mitten, ta):bisect.bisect_left(mitten, tb)]:
+            dauern[kz["art"]] = dauern.get(kz["art"], 0.0) + kz["ende"] - kz["start"]
         bewegt = {k: v for k, v in dauern.items() if k not in ("stand", "uncertain")}
         if bewegt and sum(bewegt.values()) >= 0.3 * (tb - ta):
             kam = max(bewegt, key=bewegt.get)
@@ -1103,7 +1162,7 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
             kam = "uncertain"
         else:
             kam = "stand"
-        pal, hell, sat = farben_szene(klein, a, b)
+        pal, hell, sat = farben[i]
         pro_szene.append({"nr": i + 1, "bewegung_mittel": r(s.mean() if len(s) else 0.0),
                           "bewegung_spitze": r(spitze), "bewegung_spitze_zeit": r(spitze_zeit),
                           "verlauf": klassifiziere_verlauf(s), "kamera": kam,
@@ -1116,7 +1175,7 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
             bild = None
             try:
                 import tonbild
-                bild = tonbild.bild_ereignisse(klein, fps)
+                bild = tonbild.bild_spitzen(*m["bildkurve"])
             except Exception as e:
                 print("Warnung: Bild-Ereignisse nicht berechenbar: %s" % e, file=sys.stderr)
                 AUSFAELLE.append("picture events")
@@ -1143,7 +1202,6 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
     px_pro_s = 18.0 * 100 * 0.935 / dauer
     th_px = 7.6 * 100 * 0.28 * 0.74
     tw_s = th_px * asp / px_pro_s
-    brauche = set()
     thumb_plan = {}
     strip_plan = {}
     spur_plan = {}
@@ -1153,16 +1211,13 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
         k = int(max(1, min(12, dur_s / tw_s)))
         idx = [min(b - 1, max(a, int(a + (j + 0.5) * (b - a) / k))) for j in range(k)]
         thumb_plan[nr] = idx
-        brauche.update(idx)
         ns = int(min(24, max(4, round(dur_s * 5))))
         idx = sorted(set(int(round(v)) for v in np.linspace(a, b - 1, ns)))
         strip_plan[nr] = idx
-        brauche.update(idx)
         if dur_s >= 0.5:
             nsp = int(min(40, max(5, round(dur_s * 10))))
             idx = sorted(set(int(round(v)) for v in np.linspace(a, b - 1, nsp)))
             spur_plan[nr] = idx
-            brauche.update(idx)
     # Uebergaenge: staerkste 30
     cand = list(range(len(cuts)))
     if len(cand) > 30:
@@ -1173,64 +1228,22 @@ def analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlau
         st = min(max(0, c - 4), max(0, n - 8))
         idx = list(range(st, min(n, st + 8)))
         ueb_plan[j + 1] = (c, idx)
-        brauche.update(idx)
 
-    # --- zweiter Durchlauf: grosse Bilder holen
-    gross = {}
-    cap = cv2.VideoCapture(video)
-    mx = max(brauche)
-    i = 0
-    while i <= mx:
-        if not cap.grab():
-            break
-        if i in brauche:
-            ok, fr = cap.retrieve()
-            if ok:
-                f = MITTEL / float(max(fr.shape[:2]))
-                gross[i] = cv2.resize(fr, (max(8, int(round(fr.shape[1] * f))), max(8, int(round(fr.shape[0] * f)))),
-                                      interpolation=cv2.INTER_AREA)
-        i += 1
-    cap.release()
-
-    def hole(idx):
-        out = []
-        for q in idx:
-            while q not in gross and q > 0:
-                q -= 1
-            out.append(gross.get(q))
-        return out
-
-    # Streifen
+    # --- zweiter Durchlauf: grosse Bilder holen und je Szene zeichnen, sobald ihre Bilder da sind
+    auftraege = [("thumb", nr, idx, None) for nr, idx in thumb_plan.items()]
     for i, (a, b) in enumerate(szenen_fr):
-        nr = i + 1
-        idx = strip_plan[nr]
-        kach = hole(idx)
-        labels = ["%.2fs" % (q / fps) for q in idx]
-        kopf = "Szene %02d  %.2f-%.2fs  (%d Bilder)" % (nr, a / fps, b / fps, len(idx))
-        speichere_jpg(os.path.join(ausgabeordner, "streifen", "szene_%02d.jpg" % nr), raster(kach, labels, kopf))
-    # Uebergaenge
-    for nr, (c, idx) in ueb_plan.items():
-        kach = hole(idx)
-        labels = ["%.3fs" % (q / fps) for q in idx]
-        mark = [k for k, q in enumerate(idx) if q == c]
-        kopf = "Schnitt %02d bei %.2fs  (Bild mit rotem Rand = erstes Bild der neuen Szene)" % (nr, c / fps)
-        speichere_jpg(os.path.join(ausgabeordner, "uebergaenge", "schnitt_%02d.jpg" % nr),
-                      raster(kach, labels, kopf, spalten=len(idx), markiert=mark))
-    # Spuren
-    for nr, idx in spur_plan.items():
-        fr = hole(idx)
-        a, b = szenen_zeit[nr - 1]
-        speichere_jpg(os.path.join(ausgabeordner, "spuren", "szene_%02d.jpg" % nr),
-                      spur_bild(fr, [q / fps for q in idx], nr, a, b))
+        auftraege.append(("streifen", i + 1, strip_plan[i + 1], (a / fps, b / fps)))
+    auftraege += [("uebergang", nr, idx, c) for nr, (c, idx) in ueb_plan.items()]
+    auftraege += [("spur", nr, idx, szenen_zeit[nr - 1]) for nr, idx in spur_plan.items()]
+    thumbs = bild_analyse.zeichne(auftraege)
+    for kz, (hz, staerke) in zip(wackeln, wackel_ergebnis()):
+        kz["wackeln_hz"], kz["wackeln_staerke"] = r(hz, 1), r(staerke, 4)
+
     # Zeitachse
-    thumbs = {nr: hole(idx) for nr, idx in thumb_plan.items()}
     zeichne_zeitachse(os.path.join(ausgabeordner, "zeitachse.png"), ergebnis, thumbs, art)
 
-    ergebnis["_laufzeit_s"] = None
     with open(os.path.join(ausgabeordner, "anker.json"), "w", encoding="utf-8") as fh:
-        ergebnis.pop("_laufzeit_s")
         json.dump(ergebnis, fh, ensure_ascii=False, indent=1, default=_json_default)
-    ergebnis["_laufzeit_s"] = round(time.time() - t0, 1)
     return ergebnis
 
 

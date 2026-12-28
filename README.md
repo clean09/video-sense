@@ -48,7 +48,7 @@ There are good tools for letting an agent watch a video, and for many jobs one o
 
 Where video-sense is weaker today:
 
-- **Long videos:** it is built for short ones and stops above 15 minutes unless you pass `--allow-long`.
+- **Long videos:** it is built for short ones. The picture is measured in sections, but sound and on-screen text still take much time and memory on long videos.
 - **No MCP server**, and parts of the report are still in German.
 
 ## Install as a skill
@@ -132,7 +132,7 @@ The output folder then contains `bericht.md` (report) and `zeitachse.png` (timel
 
 Use `--measure-only` (`--nur-anker`) to skip the video model, or `--question` (`--frage`) to ask it a question. Choose the output folder with `--out` (`--ausgabe`).
 
-Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 15 minutes anyway), `--song "Title - Artist"`, `--fresh` / `--neu` (measure again instead of reusing the cache).
+Options: `--no-speech` / `--ohne-sprache` (skip transcript), `--no-listening` / `--ohne-klang` (skip listening model), `--no-hidden` / `--ohne-verborgen` (skip hidden-shape search), `--no-motion` / `--ohne-motion` (skip beat timing and frame cadence, `motion.md`), `--no-music` / `--ohne-musik` (skip music analysis and the picture-sound comparison), `--no-text` / `--ohne-text` (do not read on-screen text), `--erlaube-lang` / `--allow-long` (analyse videos longer than 6 hours anyway), `--song "Title - Artist"`, `--fresh` / `--neu` (measure again instead of reusing the cache).
 
 A second run on the same video (same file content or same link) with the same measuring options reuses the measurement in the output folder (`cache.json`) and only writes the report again; it prints `cache: reused <folder>`. Changed code in a measuring module also measures again. A run in which a part failed (speech, music, listening model, motion timing, on-screen text, hidden-shape search) is not cached, so the next run tries it again.
 

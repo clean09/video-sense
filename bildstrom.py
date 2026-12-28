@@ -83,6 +83,15 @@ def grau(bgr):
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
 
 
+def _skala(breite, hoehe, genau=True):
+    """Filter from decoded frame to analysis pixels. Turning into RGB before scaling gives the same pixels as
+    OpenCV (decode, then INTER_AREA), which the measurement thresholds were set with: mean difference 0.02 of
+    255 instead of 1.1 when the YUV planes are scaled directly. BGRA is the quick conversion path, but still
+    half the decoding time again; genau=False scales first, for pictures that are only looked at."""
+    davor = "format=bgra," if genau else ""
+    return davor + "scale=%d:%d:flags=area,format=bgr24" % (breite, hoehe)
+
+
 def _protokoll(rohr, zeiten, rest):
     """Drains ffmpeg's log in a thread (a full pipe would stall it) and queues one timestamp per frame."""
     basis = None
@@ -103,14 +112,16 @@ def _protokoll(rohr, zeiten, rest):
         zeiten.put(StopIteration)
 
 
-def _lauf(video, kenn, suche, ende, breite, hoehe, neben):
+def _lauf(video, kenn, suche, ende, breite, hoehe, neben, genau=True, threads=None):
     """One ffmpeg run from `suche` (seconds) on. Yields (raw timestamp or None, frame bytes as array)."""
     groesse = breite * hoehe * 3
-    skala = "scale=%d:%d:flags=area,format=bgr24" % (breite, hoehe)
+    skala = _skala(breite, hoehe, genau)
     for durchreichen in ("-fps_mode", "-vsync"):     # -fps_mode needs ffmpeg 5.1
         cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", "-nostdin", "-y", "-copyts"]
         if suche > 0:
             cmd += ["-ss", "%.6f" % suche]
+        if threads:
+            cmd += ["-threads", str(threads)]
         if ende is not None:
             cmd += ["-t", "%.6f" % (ende - suche + VORLAUF_S)]
         cmd += ["-i", video]
@@ -163,12 +174,14 @@ def _lauf(video, kenn, suche, ende, breite, hoehe, neben):
         raise RuntimeError("ffmpeg could not decode %s: %s" % (video, " | ".join(list(rest)[-5:])))
 
 
-def bloecke(video, von_s=0.0, bis_s=None, seite=SEITE, block=BLOCK, neben=None):
+def bloecke(video, von_s=0.0, bis_s=None, seite=SEITE, block=BLOCK, neben=None, genau=True, threads=None):
     """Blocks of up to `block` frames with von_s <= t < bis_s (bis_s None: to the end).
 
     von_s <= 0 includes everything from the first frame on. neben = dict(ordner=..., seite=320,
     fps=1.0, liste=[]) additionally writes one larger JPEG per 1/fps second from the same ffmpeg
     process into the empty folder `ordner` and appends (t, path) to `liste` once all blocks are read.
+    genau=False gives slightly different pixels than OpenCV but decodes faster, see _skala().
+    threads limits ffmpeg's decoder threads (less memory when several run side by side).
     """
     i = info(video)
     breite, hoehe = masse(i["breite"], i["hoehe"], seite)
@@ -182,7 +195,7 @@ def bloecke(video, von_s=0.0, bis_s=None, seite=SEITE, block=BLOCK, neben=None):
     vorlauf = VORLAUF_S
     while True:
         suche = max(0.0, math.floor(von - vorlauf))     # whole seconds: exact in every time base
-        lauf = _lauf(video, i["index"], suche, bis_s, breite, hoehe, zweit)
+        lauf = _lauf(video, i["index"], suche, bis_s, breite, hoehe, zweit, genau, threads)
         sammlung, zeiten, gewaehlt = [], [], []
         nr, erstes, letzte_wahl, zaehler, neu_suchen = 0, True, None, 0, False
         for roh, puffer in lauf:
@@ -240,8 +253,8 @@ def bilder_bei(video, zeiten, seite=SEITE_GROSS, jobs=4):
             if suche > 0:       # "-ss 0" is still a seek and can skip the first frames (AVI with B-frames)
                 cmd += ["-ss", "%.6f" % suche]
             cmd += ["-i", video, "-map", "0:%d" % i["index"], "-frames:v", "1", "-vf",
-                   "showinfo=checksum=0,select='gte(t,%.6f)',scale=%d:%d:flags=area,format=bgr24"
-                   % (ab + i["start"] if t > 0 else -1e9, breite, hoehe),
+                   "showinfo=checksum=0,select='gte(t,%.6f)',%s"
+                   % (ab + i["start"] if t > 0 else -1e9, _skala(breite, hoehe)),
                    "-f", "rawvideo", "-"]
             p = subprocess.run(cmd, capture_output=True, timeout=600)
             log = p.stderr.decode("utf-8", "replace")

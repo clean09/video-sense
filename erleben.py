@@ -1215,7 +1215,7 @@ def parse_args(argv=None):
                    help="skip reading on-screen text (textbild.py, needs requirements-ocr.txt)")
     p.add_argument("--nur-anker", "--measure-only", action="store_true", help="measure without the video model")
     p.add_argument("--erlaube-lang", "--allow-long", action="store_true",
-                   help="analyse videos longer than 15 minutes anyway (needs a lot of memory)")
+                   help="analyse videos longer than 6 hours anyway")
     p.add_argument("--song", help='supply "Title - Artist" when the platform omits the song')
     p.add_argument("-v", "--verbose", action="store_true", help="show progress and details on the console")
     p.add_argument("--neu", "--fresh", dest="fresh", action="store_true",

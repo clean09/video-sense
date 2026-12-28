@@ -12,6 +12,7 @@ import os
 import cv2
 import numpy as np
 
+import bildstrom
 from erleben import zeit
 from scripts.bilddatei import lese_bild, schreibe_bild
 from scripts.videodatei import oeffne_video
@@ -20,6 +21,7 @@ DATEI = "sammelbild.jpg"
 MAX_KANTE = 1568
 MAX_PIXEL = 1_200_000
 KACHELN_HOCH, KACHELN_QUER = 15, 16       # portrait / landscape video
+BILD_SEITE = 640                          # long side of the fetched frames: more than a tile needs
 SCHRIFT, KOPF = 22, 26                    # height of the caption under a frame and of the title line
 GELB, WEISS, GRUND = (60, 220, 250), (235, 235, 235), (24, 24, 24)
 
@@ -72,24 +74,14 @@ def _raster(n, seite, extra):
     return bestes
 
 
-def _lies_bilder(video, zeiten, dauer):
-    """The frames at the given times (sorted), read sequentially: exact also without a frame count."""
-    cap, fps, _ = oeffne_video(video, bis=dauer)
-    bilder, k, i, letzte = [], 0, 0, None
-    while i < len(zeiten) and cap.grab():
-        if (k + 0.5) / fps >= zeiten[i]:
-            ok, bild = cap.retrieve()
-            if ok:
-                letzte = bild
-                while i < len(zeiten) and (k + 0.5) / fps >= zeiten[i]:
-                    bilder.append(bild)
-                    i += 1
-        k += 1
-    cap.release()
-    if letzte is not None:                 # the container promised more than it holds
-        bilder += [letzte] * (len(zeiten) - len(bilder))
-    return bilder
-
+def _lies_bilder(video, zeiten, fps):
+    """The frames at the given times (sorted), each fetched on its own: the video is not read as a whole."""
+    bilder = bildstrom.bilder_bei(str(video), [max(0.0, t - 0.5 / fps) for t in zeiten], seite=BILD_SEITE)
+    letzte = None
+    for i, bild in enumerate(bilder):
+        letzte = bild if bild is not None else letzte
+        bilder[i] = letzte                 # the container promised more than it holds
+    return [] if letzte is None else bilder
 
 def _schreibe(bild, text, x, y, farbe, breite):
     groesse = 0.46
@@ -101,14 +93,14 @@ def _schreibe(bild, text, x, y, farbe, breite):
 def sammelbild(video, ordner, dauer, punkte=(), texte=(), szenen=(), verborgen=None, kopf=""):
     """Write <ordner>/sammelbild.jpg and return its path, or None if no frame can be read.
     verborgen: (close-up image path, caption) of a hidden shape."""
-    cap, _, _ = oeffne_video(video, bis=dauer)
+    cap, fps, _ = oeffne_video(video, bis=dauer)
     breite0, hoehe0 = cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
     cap.release()
     if dauer <= 0 or breite0 <= 0 or hoehe0 <= 0:
         return None
     anzahl = KACHELN_HOCH if hoehe0 > breite0 else KACHELN_QUER
     auswahl = waehle_zeiten(dauer, list(punkte), list(texte), list(szenen), anzahl)
-    bilder = _lies_bilder(video, [t for t, _ in auswahl], dauer)
+    bilder = _lies_bilder(video, [t for t, _ in auswahl], fps)
     if not bilder:
         return None
     nah = lese_bild(verborgen[0]) if verborgen and verborgen[0] else None
