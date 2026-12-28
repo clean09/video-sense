@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `run.py timeline <output folder>` (`zeitliste.py`): a searchable `timeline.tsv` of everything measured and a `timeline_kurz.tsv` outline of at most 300 lines, with chapters for videos from 10 minutes (`kapitel.py`).
 - `sammelbild.jpg`: the whole video in one picture of at most 1.2 MP, listed first under "Look at" in "At a glance".
 - Sparing use for AI readers: the console is short (`--verbose` shows progress), long tables moved to the end of the report, guides say to read only the head.
 - Singing that the voice filter removes is transcribed in a second pass and marked "sung (lyrics, uncertain)".

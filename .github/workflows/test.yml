@@ -81,6 +81,8 @@ jobs:
           python tests/test_wechselbild.py
           python tests/test_wandern.py
           python tests/test_textbild.py
+          python tests/test_kapitel.py
+          python tests/test_zeitliste.py
           python ab/tests/test_geschmack.py
           python ab/tests/test_server.py
           python ab/tests/test_clips_schneiden.py
