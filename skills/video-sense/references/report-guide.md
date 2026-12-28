@@ -8,7 +8,7 @@ Head first (top to the end of "At a glance"), then `sammelbild.jpg`. The section
 
 ## Long videos (10 minutes and more)
 
-`bericht.md` has another form: "At a glance", a table of chapters (start, minutes, cuts per minute, motion, share of speech, and of music, singing and silence from the sound classes, bpm and key of the 5 minute window that overlaps most; `-` = not measured or unreliable), "Not or only partly measured", grep examples, then per chapter two or three speech lines. Chapters come from changes of picture and sound, not from the story. `sammelbild.jpg` has one picture per chapter (tags `CH1`, `CH2`, ...). `timeline.tsv` has every event (kinds KAPITEL, MINUTE, SCHNITT, SPRACHE, GESANG, GERAEUSCH, MUSIK, LEISE, TAKT, KAMERA, BEWEGUNG, STILL, BLITZ, TEXT, FORM). The sections below describe the report of shorter videos.
+`bericht.md` has another form: "At a glance", a table of chapters (start, minutes, cuts per minute, motion, share of speech, and of music, singing and silence from the sound classes, bpm and key of the 5 minute window that overlaps most; `-` = not measured or unreliable), "Not or only partly measured", grep examples, then per chapter two or three speech lines. Chapters come from changes of picture and sound, not from the story. `sammelbild.jpg` has one picture per chapter (tags `CH1`, `CH2`, ...). `timeline.tsv` has every event (kinds KAPITEL, MINUTE, SCHNITT, SPRACHE, GESANG, GERAEUSCH, MUSIK, LEISE, TAKT, KAMERA, BEWEGUNG, STILL, BLITZ, TEXT, FORM). `timeline_kurz.tsv` is its short outline, with MUSIK and TAKT lines only where music is measured reliably and heard. The sections below describe the report of shorter videos.
 
 ## Sections of the report
 

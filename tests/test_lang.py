@@ -63,7 +63,7 @@ class Report(unittest.TestCase):
             text = "\n".join(head)
             self.assertLessEqual(len(text), bericht_lang.HEAD_MAX_CHARS, duration)
             self.assertEqual(sum(line.startswith("|") for line in head), count + 2)
-            for words in ("48 s of %d s" % duration, "not read (--no-text)", "off for videos over 15 min",
+            for words in ("48 s of %d s" % duration, "not read (--no-text)", "off for videos over 10 min",
                           "no other noises", "timeline.tsv"):
                 self.assertIn(words, text)
             self.assertEqual(sum(line.startswith("### ") for line in rest), count)
@@ -192,7 +192,7 @@ class Resume(unittest.TestCase):
                 self.assertEqual(len(calls), 4)
 
     def test_chapters_start_below_the_model_limit(self):
-        self.assertLess(kapitel.MIN_VIDEO_S, erleben.MODELL_MAX_S)
+        self.assertLessEqual(kapitel.MIN_VIDEO_S, erleben.MODELL_MAX_S)
 
 
 if __name__ == "__main__":

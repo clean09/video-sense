@@ -32,6 +32,8 @@ An AI agent cannot play a video. video-sense measures the video on your computer
 
 **Report** (`bericht.md`). It starts with "For the AI reading this" and "At a glance" (the key facts and where to look first), followed by all details. The order lets a reader with little context start in the right place. Parts of the report are still German.
 
+**Long videos** (10 minutes and more). `kapitel.py` cuts the video into chapters where picture and sound change, `zeitliste.py` writes every measurement into `timeline.tsv` (to be searched) and a short `timeline_kurz.tsv`, and `bericht_lang.py` writes `bericht.md` in another form: a short head, one table row per chapter, what was not or only partly measured, then a few speech lines per chapter. The video model is not run for these.
+
 ## Step by step
 
 1. You send a TikTok link to your AI agent.
@@ -52,7 +54,7 @@ It also does not hear the music: it knows tempo, loudness, sections and a rough 
 ## Current limits
 
 - The picture of a long video is measured in sections of a few minutes. Sound and on-screen text still take much time and memory on long videos; above 6 hours the run stops (`--allow-long` overrides this).
-- Music is analysed for the first 5 minutes only.
+- Music of a long video is analysed in windows of 5 minutes; beat and key are weak where mostly somebody talks.
 - OCR can miss or misread decorative, thin, moving or very small type.
 - Scenes shorter than about 0.3 s can slip through.
 - Developed and tested on Windows; CI also runs on Linux and macOS.

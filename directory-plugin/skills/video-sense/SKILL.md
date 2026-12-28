@@ -29,14 +29,14 @@ python <ROOT>/scripts/run.py "<video file or URL>" --nur-anker
 - `--measure-only` is the English name of `--nur-anker`. Without it the local video model watches too; you can then ask it a question with `--question` / `--frage`.
 - Links need `yt-dlp`. Without it the tool says so; ask the user for the file instead.
 - Videos longer than about 3 minutes: measure first, then ask which part matters.
-- From 10 minutes on the report is a short one: head, chapter table, what was not measured, a few speech lines per chapter. Everything else is in `timeline.tsv` (search it) with its outline `timeline_kurz.tsv`. Over 15 minutes the video model is not run. An interrupted run of a long video picks up where it stopped when started again.
+- From 10 minutes on the report is a short one: head, chapter table, what was not measured, a few speech lines per chapter. Everything else is in `timeline.tsv` (search it) with its outline `timeline_kurz.tsv`. Over 10 minutes the video model is not run. An interrupted run of a long video picks up where it stopped when started again.
 - The report is partly English ("For the AI reading this", "At a glance", "Motion timing", "On-screen text", "Platform subtitles") and partly still German (the "Gemessen" section, scene table, music lines, hidden shapes; labels like "Schnitte", "Gehoert"). Read it normally and write your answer in the user's language.
 
 ## 3. Look, sparingly
 
 Every image and file you read costs tokens again on each later turn. Stop as soon as you can answer.
 
-Long video (10 minutes and more): read `bericht.md` up to "Chapter by chapter", look at `sammelbild.jpg` (one picture per chapter), then `timeline_kurz.tsv`; grep `timeline.tsv` for everything else and never read it whole. Say what the report lists as not measured when your answer depends on it.
+Long video (10 minutes and more): read `bericht.md` up to "Chapter by chapter" (head and chapter table), look at `sammelbild.jpg` (one picture per chapter), then grep `timeline.tsv` for what your question needs and never read it whole. To follow the whole video in words, read `timeline_kurz.tsv` (chapter starts and some speech of each; at most about 300 lines). Say what the report lists as not measured when your answer depends on it.
 
 1. `bericht.md`, **only the head**: from the top to the end of "At a glance" (about the first 30 lines). It has "For the AI reading this", a "Look at" list and the key facts; a hidden-shape hint must be followed. Everything below is reference.
 2. `sammelbild.jpg`: the whole video in one picture (scene starts, striking moments, moments with text, a hidden shape's close-up), each with its time. Then at most the other images in the "Look at" list.

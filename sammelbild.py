@@ -34,7 +34,8 @@ def waehle_zeiten(dauer, punkte, texte, szenen, anzahl):
     abstand = max(0.4, min(1.0, dauer / (2 * anzahl)))
 
     def nimm(t, tag, von=0.0, bis=math.inf):     # von..bis: a frame may only take this tag within these
-        t = min(max(0.0, float(t)), max(0.0, dauer - 0.05))
+        # A shot of one or two frames at the very end starts after dauer - 0.05: stay inside it.
+        t = max(min(max(0.0, float(t)), max(0.0, dauer - 0.05)), von)
         nah = next((g for g in gewaehlt if abs(g[0] - t) < abstand and von <= g[0] < bis), None)
         if nah is None:
             if len(gewaehlt) < anzahl:
@@ -77,6 +78,11 @@ def _raster(n, seite, extra):
 def _lies_bilder(video, zeiten, fps):
     """The frames at the given times (sorted), each fetched on its own: the video is not read as a whole."""
     bilder = bildstrom.bilder_bei(str(video), [max(0.0, t - 0.5 / fps) for t in zeiten], seite=BILD_SEITE)
+    for i, t in enumerate(zeiten):
+        for zurueck in (0.05, 0.25, 1.0):          # behind the last frame: the nearest one before it
+            if bilder[i] is not None:
+                break
+            bilder[i] = bildstrom.bilder_bei(str(video), [max(0.0, t - zurueck)], seite=BILD_SEITE)[0]
     letzte = None
     for i, bild in enumerate(bilder):
         letzte = bild if bild is not None else letzte

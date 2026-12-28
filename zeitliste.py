@@ -304,6 +304,47 @@ def _says_something(value):
 
 
 SPEECH_PER_PART, MUSIC_LINES = 4, 80      # in the outline
+MUSIC_LINES_TALK, TALK_SHARE = 12, 0.15   # fewer music lines where this share of the video is speech
+SHORT_NOTE = ("# Outline; timeline.tsv has every event, pictures and end times at the same times: grep there. "
+              "Speech is read by a model and can be wrong.\n")
+
+
+def music_running(anker, t):
+    """False where key, parts or tempo at time t would describe speech or noise: the 5 min window is marked
+    unreliable, or the sound classes hear no music there. Not measured counts as music."""
+    ton = anker.get("ton") or {}
+    part = next((p for p in ton.get("abschnitte") or [] if p["start"] <= t < p["ende"]), None)
+    if (part or ton.get("musik") or {}).get("musik_zuverlaessig" if part else "zuverlaessig") is False:
+        return False
+    windows = anker.get("geraeusche")
+    if windows is None:
+        return True
+    return any(w["start"] <= t < w["ende"] and any(n in ("music", "singing") for n, _ in w["klassen"])
+               for w in windows)
+
+
+def _talk_share(anker):
+    ton = anker.get("ton") or {}
+    words = ton.get("woerter") or []
+    said = sum(end - start for s in ton.get("sprache") or [] if not s.get("gesungen")
+               for start, end, _ in _speech_parts(s, words))
+    return said / max(1.0, anker["video"]["dauer"])
+
+
+def _shortened(anker, e):
+    """An event of the outline without what timeline.tsv already says at the same time."""
+    t, kind, value, picture = e
+    if kind in ("SPRACHE", "GESANG"):
+        value = re.sub(r"^until [\d.]+ ", "", value)
+        main = (anker.get("ton") or {}).get("sprache_sprache") or "?"
+        value = value.replace("[%s] " % main, "", 1) if value.startswith("[%s] " % main) else value
+    elif kind == "KAPITEL":
+        value = value.partition(" (")[0]
+    elif kind == "PEGEL":
+        value = value.replace("loudest moment of this part, ", "loudest here, ").partition(" (")[0]
+    elif kind == "TAKT":
+        value = value.partition(" (")[0]
+    return (t, kind, value, picture if kind == "FORM" else "")
 
 
 def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
@@ -332,8 +373,10 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
     chosen = []
     for group in ([e for e in events if e[1] == "KAPITEL"], [e for e in events if e[1] == "FORM"],
                   speech_starts, long_silences, loudest,
-                  _spread([e for e in events if e[1] == "MUSIK"], MUSIC_LINES),
-                  [e for e in events if e[1] == "TAKT"]):     # tempo changes last: there can be hundreds
+                  _spread([e for e in events if e[1] == "MUSIK" and music_running(anker, e[0])],
+                          MUSIC_LINES_TALK if _talk_share(anker) >= TALK_SHARE else MUSIC_LINES),
+                  # tempo changes last: there can be hundreds
+                  [e for e in events if e[1] == "TAKT" and music_running(anker, e[0])]):
         chosen += _spread(group, limit - len(chosen))
     return sorted(chosen, key=lambda e: (e[0], e[1] != "KAPITEL", e[1], e[2]))
 
@@ -341,6 +384,12 @@ def outline(anker, events, chapters, limit=MAX_SHORT_LINES - 2):
 def table(events, note=NOTE):
     return HEADER + note + "".join("%s\t%.2f\t%s\t%s\t%s\n" % (clock(t), t, kind, value, picture)
                                    for t, kind, value, picture in events)
+
+
+def short_table(anker, events):
+    """The outline: whole seconds and short values, every line costs the reader tokens."""
+    return HEADER + SHORT_NOTE + "".join("%s\t%d\t%s\t%s\t%s\n" % (clock(t)[:8], t, kind, value, picture)
+                                         for t, kind, value, picture in (_shortened(anker, e) for e in events))
 
 
 def write(folder, **measured):
@@ -352,8 +401,8 @@ def write(folder, **measured):
     chapters = kapitel.finde(anker)
     events = events_of(anker, motion, text, shapes, folder, chapters)
     short = outline(anker, events, chapters)
-    for name, rows in (("timeline.tsv", events), ("timeline_kurz.tsv", short)):
-        (Path(folder) / name).write_bytes(table(rows).encode("utf-8"))
+    (Path(folder) / "timeline.tsv").write_bytes(table(events).encode("utf-8"))
+    (Path(folder) / "timeline_kurz.tsv").write_bytes(short_table(anker, short).encode("utf-8"))
     return events, short, chapters
 
 

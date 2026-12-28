@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `scripts/export.py --format edl`: write the scene cut list as a CMX3600 EDL (`schnitte.edl`) for Premiere Pro and DaVinci Resolve.
 - Long videos end to end: the sound is measured over the whole length (speech with the language per part, music in windows) with sound classes per 10 s (speech, singing, music, silence); from 10 minutes on the report is a short head with a chapter table, an honest list of what was not measured and a few speech lines per chapter, plus `timeline.tsv`; over 15 minutes the video model is not run; an interrupted run is resumed.
+- Long videos end to end: the sound is measured over the whole length (speech with the language per part, music in windows) with sound classes per 10 s (speech, singing, music, silence); from 10 minutes on the report is a short head with a chapter table, an honest list of what was not measured and a few speech lines per chapter, plus `timeline.tsv`; over 10 minutes the video model is not run; an interrupted run is resumed.
 - `run.py timeline <output folder>` (`zeitliste.py`): a searchable `timeline.tsv` of everything measured and a `timeline_kurz.tsv` outline of at most 300 lines, with chapters for videos from 10 minutes (`kapitel.py`).
 - Long videos: the picture is measured in sections of a few minutes, in parallel and resumable after an interruption; the 15-minute limit is now a 6-hour safety limit.
 - `sammelbild.jpg`: the whole video in one picture of at most 1.2 MP, listed first under "Look at" in "At a glance".

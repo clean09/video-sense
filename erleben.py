@@ -501,6 +501,20 @@ def verborgen_stufe(v):
     return None
 
 
+# A camera move, zoom or parallax can pass as a hidden shape: its "shape" covers the picture and runs into its
+# edges. A shape hidden in noise is an object inside the picture.
+GANZ_BILD_ANTEIL = 0.8      # reported area (with margin) from this share of the picture on
+GANZ_BILD_RAND = 0.2        # and the mask fills this share of an outer band (a twelfth) of the searched area
+
+
+def ganzes_bild(maske, rahmen, breite, hoehe):
+    """True if a hit is the whole picture moving rather than a shape in it."""
+    if not rahmen or rahmen[2] * rahmen[3] < GANZ_BILD_ANTEIL * breite * hoehe:
+        return False
+    y, x = max(1, maske.shape[0] // 12), max(1, maske.shape[1] // 12)
+    return any(rand.mean() >= GANZ_BILD_RAND for rand in (maske[:y], maske[-y:], maske[:, :x], maske[:, -x:]))
+
+
 def ausschnitt_bild(video, v, von, bis, ausschnitt, datei, breite_min=600):
     """Write the best map cut to the found area (with a margin), contrast-stretched and enlarged, next to the same
     window of an ordinary frame. Returns the area as [x, y, w, h] in video pixels."""
@@ -592,6 +606,7 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
                 VERBORGEN_FEHLER.append(f"{von:.1f}-{bis:.1f} s")
         gewaehlt = verteilt(gefeuert, max_voll)
         weitere = [f"{t[1]:.1f}-{t[2]:.1f}" for t in gefeuert if t not in gewaehlt]
+        ganz = []
         for nr, von, bis, ausschnitt in gewaehlt:
             try:
                 unter = ziel / f"szene_{nr:02d}_{von:.1f}s"
@@ -606,6 +621,10 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
                     print(f"Note: close-up of the hidden shape failed: {e}", file=sys.stderr)
                     VERBORGEN_FEHLER.append(f"close-up {von:.1f}-{bis:.1f} s")
                     rahmen, bild = None, None
+                if ganzes_bild(v["maske"], rahmen, anker["video"]["breite"], anker["video"]["hoehe"]):
+                    ganz.append(f"- Scene {nr} ({von:.1f}-{bis:.1f} s): the whole picture moves (camera move, zoom or "
+                                f"parallax), not counted as a hidden shape. Close-up, if in doubt: `{bild}`")
+                    continue
                 VERBORGEN_TREFFER.append(nr)
                 VERBORGEN_INFO.append({"stage": stufe, "scene": nr, "from_s": round(von, 1), "to_s": round(bis, 1),
                                        "area": rahmen, "image": str(bild) if bild else None})
@@ -620,12 +639,15 @@ def verborgene_bewegung(video, ordner, anker, max_abschnitte=16, max_voll=3):
             except Exception as e:
                 print(f"Note: check {von:.1f}-{bis:.1f} s failed: {e}", file=sys.stderr)
                 VERBORGEN_FEHLER.append(f"{von:.1f}-{bis:.1f} s")
-        if weitere and VERBORGEN_TREFFER:
+        if weitere and (VERBORGEN_TREFFER or ganz):
             VERBORGEN.append("- More sections that fired in the pre-check (not fully computed), seconds: " + ", ".join(weitere))
         if not geprueft:
             VERBORGEN.append("- No sections checked for hidden shapes.")
         elif not VERBORGEN_TREFFER:
-            VERBORGEN[:] = [f"- No hidden shape found; checked {geprueft} sections (scenes or parts of long scenes)."]
+            VERBORGEN[:] = [f"- No hidden shape found; checked {geprueft} sections (scenes or parts of long scenes).",
+                            *ganz, *(x for x in VERBORGEN if x.startswith("- More sections"))]
+        else:
+            VERBORGEN.extend(ganz)
     except Exception as e:
         print(f"Note: search for hidden shapes failed: {e}", file=sys.stderr)
         VERBORGEN_FEHLER.append("whole search")
@@ -666,7 +688,9 @@ def code_version():
     dateien += list((PROJEKT / "scripts").glob("*.py")) + list((PROJEKT / "hoerbild").rglob("*.py"))
     for f in sorted(dateien):
         summe.update(f.relative_to(PROJEKT).as_posix().encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
-    for funktion in (rauschbereich, pruef_abschnitte, verborgen_stufe, ausschnitt_bild, verteilt, verborgene_bewegung):
+    summe.update(b"%r %r" % (GANZ_BILD_ANTEIL, GANZ_BILD_RAND))
+    for funktion in (rauschbereich, pruef_abschnitte, verborgen_stufe, ganzes_bild, ausschnitt_bild, verteilt,
+                     verborgene_bewegung):
         summe.update(inspect.getsource(funktion).encode("utf-8"))
     return summe.hexdigest()[:16]
 
@@ -719,7 +743,7 @@ def schreibe_cache(ordner, kennung, optionen, version, ohne_hoermodell=False, oh
 
 
 STAND_DATEI = "stand.json"
-MODELL_MAX_S = 900          # the video model needs a clip every few seconds: not for longer videos
+MODELL_MAX_S = 600          # the video model needs a clip every few seconds: not for longer videos (the chapter limit)
 
 
 def lies_stand(ordner, stempel):
@@ -1235,10 +1259,13 @@ def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehl
     import bericht_lang
     import kapitel
     import zeitliste
-    counts = None
+    from tonanalyse import klassen_modell_da
+    counts, kinds = None, set()
+    sounds = "off" if a.ohne_klang else "failed" if klassen_modell_da() else "missing"
     try:
         events, short, chapters = zeitliste.write(ordner, motion=motion, text=text, shapes=list(VERBORGEN_INFO))
         counts = (len(events) + 2, len(short) + 2)
+        kinds = {e[1] for e in events}
     except Exception as e:
         print(f"Note: timeline failed: {e}", file=sys.stderr)
         chapters = kapitel.finde(anker)
@@ -1246,11 +1273,12 @@ def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehl
     if not a.ohne_verborgen:
         abschnitte = pruef_abschnitte(anker)
         verborgen = {"sections": len(abschnitte), "seconds": sum(bis - von for _, von, bis in abschnitte),
-                     "found": len(VERBORGEN_INFO), "failed": any("failed" in z for z in VERBORGEN)}
+                     "found": len(VERBORGEN_INFO), "failed": any("failed" in z for z in VERBORGEN),
+                     "moving": sum("the whole picture moves" in z for z in VERBORGEN)}
     wichtig = []
     if text and text["events"]:
         wichtig = _wichtige_texte(text, TEXT_ZEILEN)
-    state = {"hidden": verborgen, "shapes": list(VERBORGEN_INFO),
+    state = {"hidden": verborgen, "shapes": list(VERBORGEN_INFO), "kinds": kinds, "sounds": sounds,
              "text": "off" if a.ohne_text else "failed" if text_fehlt == "failed" else
                      "missing" if text_fehlt else "read",
              "model": "off" if modell == "ran" and not strom else modell, "strom": strom,
@@ -1350,6 +1378,8 @@ def _messen(a, video, ordner, t0, stempel=None):
     else:
         (ordner / STAND_DATEI).unlink(missing_ok=True)
         fertig = []
+    if a.fresh:         # also the sound and the sections an interrupted run left behind
+        shutil.rmtree(ordner / "stuecke", ignore_errors=True)
     fortschritt("Messe Schnitte, Bewegung, Farbe und Ton ...")
     try:
         anker = anker if wieder else analysiere(str(video), str(ordner), sprache=not a.ohne_sprache, klang=not a.ohne_klang,

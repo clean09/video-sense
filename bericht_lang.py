@@ -111,8 +111,10 @@ def languages(anker):
         key = w.get("sprache") or ton.get("sprache_sprache") or "?"
         count[key] = count.get(key, 0) + 1
     total = sum(count.values())
-    main = ["%s (%d words)" % (k, n) for k, n in sorted(count.items(), key=lambda x: -x[1]) if n >= max(20, total / 50)]
-    return ", ".join(main[:4]) or (ton.get("sprache_sprache") or "?"), total
+    main = [(k, n) for k, n in sorted(count.items(), key=lambda x: -x[1]) if n >= max(20, total / 50)][:4]
+    if len(main) > 1:               # words per language only where there are several
+        return ", ".join("%s (%d)" % x for x in main), total
+    return (main[0][0] if main else ton.get("sprache_sprache") or "?"), total
 
 
 def speech_line(anker, said):
@@ -164,9 +166,10 @@ def not_measured(anker, state):
     if h is None:
         lines.append("- Hidden shapes (in noise or flicker): not searched")
     else:
-        lines.append("- Hidden shapes: only partly searched: %d short sections, %.0f s of %.0f s (%.1f %%); %s%s" % (
+        lines.append("- Hidden shapes: only partly searched: %d short sections, %.0f s of %.0f s (%.1f %%); %s%s%s" % (
             h["sections"], h["seconds"], duration, 100 * h["seconds"] / max(duration, 1.0),
             "%d found there" % h["found"] if h["found"] else "none found there, which says nothing about the rest",
+            "; %d hit(s) over the whole picture taken as camera movement" % h["moving"] if h.get("moving") else "",
             "; some checks failed" if h["failed"] else ""))
     lines.append({"read": "- On-screen text: read by OCR, can be wrong or incomplete",
                   "off": "- On-screen text: not read (--no-text); signs, titles and credits are only in the pictures",
@@ -174,11 +177,13 @@ def not_measured(anker, state):
                   "failed": "- On-screen text: not read (reading failed)"}[state["text"]])
     lines.append({"ran": "- Video model: ran (see below)",
                   "off": "- Video model: not run (measurements only)",
-                  "long": "- Video model: not run, it is off for videos over 15 min"}[state["model"]])
+                  "long": "- Video model: not run, it is off for videos over 10 min"}[state["model"]])
     if anker.get("ton"):
         lines.append("- Sound classes: only speech, singing, music, silence per 10 s, estimates (singing often wrong); "
                      "no other noises (shots, applause, cars)" if anker.get("geraeusche") is not None
-                     else "- Sound classes (speech, singing, music, silence): not measured")
+                     else "- Sound classes (speech, singing, music, silence): not measured%s" % {
+                         "off": " (--no-listening)", "missing": " (the sound model is not installed)",
+                         "failed": " (the analysis failed)"}.get(state.get("sounds"), ""))
         lines.append("- Speech: one small model, names and quiet or overlapping voices are often wrong; songs in a "
                      "video with dialogue are mostly not written down. Who speaks: not measured")
     elif anker["video"].get("hat_ton"):
@@ -186,6 +191,27 @@ def not_measured(anker, state):
     if not state["motion"]:
         lines.append("- Beat timing and held frames: not measured")
     lines.append("- What the pictures show is not described: look at them")
+    return lines
+
+
+KINDS = (("SCHNITT", "cuts"), ("SPRACHE", "speech"), ("GESANG", "singing"), ("GERAEUSCH", "sound classes"),
+         ("MUSIK", "music"), ("BEWEGUNG", "motion peaks"), ("KAMERA", "camera"), ("TEXT", "on-screen text"),
+         ("FORM", "hidden shapes"))
+
+
+def search_lines(duration, count, kinds, singing_class):
+    """How to search timeline.tsv, only with examples for what is in it."""
+    have = ", ".join(n for k, n in KINDS if k in kinds)
+    lines = ["`timeline.tsv` (%d lines%s), e.g." % (count, ": " + have if have else "")]
+    if kinds & {"SPRACHE", "GESANG"}:
+        lines.append('- when is it said: `grep -i "word" timeline.tsv`')
+    ten = int(duration / 2 // 600)          # ten minutes around the middle
+    hours, ten = ten // 6, ten % 6
+    lines.append('- all from %d to %d min: `grep "^%02d:%d[0-4]" timeline.tsv`' % (
+        hours * 60 + ten * 10, hours * 60 + ten * 10 + 4, hours, ten))
+    singing = (["GESANG"] if "GESANG" in kinds else []) + (["singing"] if singing_class else [])
+    if singing:
+        lines.append('- where is singing: `grep -E "%s" timeline.tsv`' % "|".join(singing))
     return lines
 
 
@@ -216,8 +242,9 @@ def build(video, ordner, anker, motion, text, chapters, counts, state):
         clock(v["dauer"]), v["breite"], v["hoehe"], v["fps"], "with" if v.get("hat_ton") else "without",
         len(chapters)))
     cuts = len(anker.get("schnitte") or [])
+    seconds = lambda x: "?" if x is None else "%.1f" % x
     line = "- Cuts: %d (%.1f/min), median shot %s s, longest %s s" % (
-        cuts, 60 * cuts / v["dauer"], rh.get("median_dauer", "?"), rh.get("laengste", "?"))
+        cuts, 60 * cuts / v["dauer"], seconds(rh.get("median_dauer")), seconds(rh.get("laengste")))
     timing = ((motion or {}).get("timing") or {})
     on = (timing.get("summary") or {}).get("cuts") or {}
     if on.get("count"):
@@ -245,10 +272,8 @@ def build(video, ordner, anker, motion, text, chapters, counts, state):
              "## Not or only partly measured", "", *not_measured(anker, state), "",
              "## Search, never read whole", ""]
     if counts:
-        head += ["`timeline.tsv` (%d lines: every cut, speech line, sound class, motion, text), e.g." % counts[0],
-                 '- when is it said: `grep -i "word" timeline.tsv`',
-                 '- all from 40 to 44 min: `grep "^00:4[0-4]" timeline.tsv`',
-                 "- where is singing: `grep -E \"GESANG|singing\" timeline.tsv`"]
+        head += search_lines(v["dauer"], counts[0], state.get("kinds") or set(),
+                             any(n == "singing" for w in anker.get("geraeusche") or [] for n, _ in w["klassen"]))
     else:
         head.append("The timeline could not be written; the numbers are in `anker.json`.")
     if state.get("question"):
