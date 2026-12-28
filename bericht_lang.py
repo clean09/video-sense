@@ -118,6 +118,8 @@ def languages(anker):
 def speech_line(anker, said):
     ton = anker.get("ton")
     if not ton:
+        if anker["video"].get("hat_ton"):
+            return "- Sound: analysis failed, speech and music not measured"
         return "- Sound: none, so no speech and no music"
     if not ton.get("sprache_aktiv", True):
         return "- Speech: not transcribed (--no-speech)"
@@ -179,6 +181,8 @@ def not_measured(anker, state):
                      else "- Sound classes (speech, singing, music, silence): not measured")
         lines.append("- Speech: one small model, names and quiet or overlapping voices are often wrong; songs in a "
                      "video with dialogue are mostly not written down. Who speaks: not measured")
+    elif anker["video"].get("hat_ton"):
+        lines.append("- Sound: analysis failed, so speech, music, loudness and sound classes are not measured")
     if not state["motion"]:
         lines.append("- Beat timing and held frames: not measured")
     lines.append("- What the pictures show is not described: look at them")
@@ -252,10 +256,14 @@ def build(video, ordner, anker, motion, text, chapters, counts, state):
 
     rest = ["", "## Chapter by chapter", ""]
     per_chapter = 4 if len(chapters) <= 24 else 3
+    ton = anker.get("ton")
+    measured = (ton.get("sprache_aktiv", True) and not ton.get("sprache_fehler")) if ton \
+        else not v.get("hat_ton")
+    empty = "- no speech written down here" if measured else "- speech not measured"
     for c in chapters:
         rest.append("### %d  %s-%s" % (c["nr"], clock(c["start"]), clock(c["ende"])))
         lines = quotes(said, c["start"], c["ende"], per_chapter)
-        rest += lines or ["- no speech written down here"]
+        rest += lines or [empty]
     strom = state.get("strom")
     if strom:
         rest += ["", "## The whole (video model, can be wrong)", ""]

@@ -94,6 +94,22 @@ class Report(unittest.TestCase):
                       "timeline could not be written", "Beat timing and held frames: not measured"):
             self.assertIn(words, text)
 
+    def test_failed_sound_analysis_is_not_a_silent_video(self):
+        d = data(1800)
+        d["ton"] = None
+        del d["geraeusche"]
+        head, rest = bericht_lang.build("f.mp4", ".", d, None, None, chapters(1800, 3), None, state())
+        text = "\n".join(head + rest)
+        self.assertIn("Sound: analysis failed, speech and music not measured", text)
+        self.assertIn("speech, music, loudness and sound classes are not measured", text)
+        self.assertEqual(rest.count("- speech not measured"), 3)
+        self.assertNotIn("no speech", text)
+        d["video"]["hat_ton"] = False
+        head, rest = bericht_lang.build("f.mp4", ".", d, None, None, chapters(1800, 3), None, state())
+        text = "\n".join(head + rest)
+        self.assertIn("Sound: none, so no speech and no music", text)
+        self.assertNotIn("analysis failed", text)
+
     def test_text_from_the_video_stays_on_its_line(self):
         self.assertEqual(bericht_lang.quoted('a\n## b "c" `d`'), '"a ## b \'c\' \'d\'"')
 

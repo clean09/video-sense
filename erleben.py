@@ -1158,7 +1158,7 @@ def schreibe_bericht(video, ordner, anker, strom, frage, motion=None, bildtext=N
                 art = ", sung (lyrics, uncertain)" if any(s.get("gesungen") for s in ton.get("sprache", [])) else ""
                 z.append(f"- Sprache ({ton.get('sprache_sprache') or '?'}{art}): {zitat}" if gesagt else "- Sprache: keine erkannt")
     else:
-        z.append("- Ton: keiner")
+        z.append("- Ton: Analyse fehlgeschlagen, nicht gemessen" if v.get("hat_ton") else "- Ton: keiner")
     z += motion_zeilen(motion, ordner)
     z += text_zeilen(bildtext, ordner, text_fehlt)
 
