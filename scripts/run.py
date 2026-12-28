@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main_checkout():
     """The main checkout if ROOT is a git worktree of it, else None."""
+    if not (ROOT / ".git").is_file():           # a plain folder in someone else's repository is no worktree
+        return None
     try:
         common = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"],
                                          stderr=subprocess.DEVNULL).decode("utf-8").strip()

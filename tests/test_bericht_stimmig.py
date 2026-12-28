@@ -65,6 +65,10 @@ def test_venv_of_main_checkout():
             assert Path(run.find_python()) == main / ".venv" / exe
             run.ROOT = main
             assert run.main_checkout() is None
+            # An ordinary folder inside another project's repository is not a worktree of that project.
+            run.ROOT = main / "tools" / "video-sense"
+            run.ROOT.mkdir(parents=True)
+            assert run.main_checkout() is None
             run.ROOT = Path(tmp) / "home"
             try:
                 run.find_python()
