@@ -1,17 +1,17 @@
-"""Ausgabeordner auflisten und loeschen, wenn sie nicht mehr gebraucht werden.
+"""List and delete output folders when they are no longer needed.
 
-Die Bilder eines Laufs (Gesamtbild, Bildfolgen, Karten) brauchen pro Video oft 50 bis 500 MB.
-Gedacht ist: Nach dem Beschreiben fragt der Agent den Nutzer, ob er die Ausgabe noch braucht, und loescht sie sonst.
+The pictures of a run (overview, image streams, maps) often take 50 to 500 MB per video.
+Usage: After describing, the agent asks the user if the output is still needed, and deletes it otherwise.
 
-Aufruf:
-  python aufraeumen.py                      alle Ausgabeordner mit Groesse und Alter auflisten (loescht nichts)
-  python aufraeumen.py <ordner> [...]       genau diese Ausgabeordner loeschen
-  python aufraeumen.py --aelter-als TAGE    alle Ausgabeordner loeschen, die laenger nicht geaendert wurden
-  python aufraeumen.py --nur-bilder <ordner>   Bilder loeschen, die Text- und Messdateien (bericht.md, anker.json ...) behalten
+Usage:
+  python aufraeumen.py                      list all output folders with size and age (deletes nothing)
+  python aufraeumen.py <folder> [...]       delete exactly these output folders
+  python aufraeumen.py --older-than DAYS    delete all output folders not modified for this long
+  python aufraeumen.py --images-only <folder>   delete pictures, keeping text and measurement files (bericht.md, anker.json ...)
 
-Geloescht wird nur in Ordnern, die wie ein Ausgabeordner aussehen (enthalten anker.json oder bericht.md), und dort nur,
-was Video Sense selbst schreibt. Mit --ausgabe kann der Ordner auch eigene Dateien enthalten; die bleiben liegen.
-Ausgabe-Wurzel: $VIDEO_SENSE_OUT, sonst <repo>/ausgabe.
+Deletes only in folders that look like an output folder (contain anker.json or bericht.md), and only what
+Video Sense itself writes. Other files in the folder remain untouched.
+Output root: $VIDEO_SENSE_OUT, otherwise <repo>/ausgabe.
 """
 import argparse
 import math
@@ -124,7 +124,7 @@ def leere_zeige(ordner):
 def loesche(p, nur_bilder=False):
     p = Path(p).resolve()
     if not ist_ausgabe(p):
-        print(f"Uebersprungen (kein Ausgabeordner): {p}")
+        print(f"Skipped (not an output folder): {p}")
         return 0
     vorher = groesse(p)
     for f in list(eigene(p)):
@@ -141,9 +141,9 @@ def loesche(p, nur_bilder=False):
     if not any(p.iterdir()):
         p.rmdir()
     elif not nur_bilder:
-        print(f"Behalten, weil nicht von Video Sense: {', '.join(sorted(f.name for f in p.iterdir()))}")
+        print(f"Kept because not written by Video Sense: {', '.join(sorted(f.name for f in p.iterdir()))}")
     frei = vorher - (groesse(p) if p.exists() else 0)
-    print(f"Geloescht: {p}  ({mb(frei)} frei)")
+    print(f"Deleted: {p}  ({mb(frei)} freed)")
     return frei
 
 
@@ -152,32 +152,39 @@ def main():
     if not a:
         liste = ausgaben()
         if not liste:
-            print(f"Keine Ausgabeordner in {WURZEL}")
+            print(f"No output folders in {WURZEL}")
             return
         jetzt = time.time()
         gesamt = 0
         for p in liste:
             g = groesse(p)
             gesamt += g
-            print(f"{mb(g):>10}  {int((jetzt - geaendert(p)) / 86400):>4} Tage  {p}")
-        print(f"{mb(gesamt):>10}  gesamt in {len(liste)} Ordnern")
+            print(f"{mb(g):>10}  {int((jetzt - geaendert(p)) / 86400):>4} days  {p}")
+        print(f"{mb(gesamt):>10}  total in {len(liste)} folders")
         return
-    parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--nur-bilder", action="store_true")
-    parser.add_argument("--aelter-als", type=float, metavar="TAGE")
-    parser.add_argument("ordner", nargs="*")
+    parser = argparse.ArgumentParser(
+        prog="aufraeumen.py",
+        description="List or delete output folders of video-sense.",
+        allow_abbrev=False
+    )
+    parser.add_argument("--images-only", "--nur-bilder", dest="nur_bilder", action="store_true",
+                        help="delete pictures, keeping text and measurement files")
+    parser.add_argument("--older-than", "--aelter-als", dest="aelter_als", type=float, metavar="DAYS",
+                        help="delete output folders not modified for this many days")
+    parser.add_argument("ordner", nargs="*", metavar="folder",
+                        help="specific output folders to delete")
     args = parser.parse_intermixed_args(a)
     if args.aelter_als is not None:
         if args.ordner or not math.isfinite(args.aelter_als) or args.aelter_als < 0:
-            parser.error("--aelter-als braucht eine nichtnegative Zahl von Tagen und keine Ordner")
+            parser.error("--older-than requires a non-negative number of days and no folders")
         grenze = time.time() - args.aelter_als * 86400
         ziele = [p for p in ausgaben() if geaendert(p) < grenze]
     elif args.ordner:
         ziele = args.ordner
     else:
-        parser.error("Ordner oder --aelter-als TAGE angeben")
+        parser.error("provide folders or --older-than DAYS")
     frei = sum(loesche(p, args.nur_bilder) for p in ziele)
-    print(f"Zusammen frei: {mb(frei)}")
+    print(f"Total freed: {mb(frei)}")
 
 
 if __name__ == "__main__":
