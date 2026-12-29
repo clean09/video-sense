@@ -109,6 +109,10 @@ Export the scene cut list as a CMX3600 EDL for Premiere Pro and DaVinci Resolve:
 python scripts/export.py <output folder> --format edl
 ```
 
+In DaVinci Resolve (tested with Studio 21.1.2 on Windows), set the project frame rate to match the source and import the source video into the Media Pool; its start timecode must match the EDL (00:00:00:00).
+On the Edit page, choose **File → Import → Timeline…**, select `schnitte.edl`, disable **Automatically set project settings**, and match the EDL frame rate (non-drop-frame, including 29.97 fps).
+Check that the imported timeline starts at 00:00:00:00 and that the cuts match the source; in the tested version, the zero-based EDL imported at zero even with Resolve’s default 01:00:00:00 start.
+
 ## What it measures
 
 - **Cuts and rhythm:** scenes, cut intervals, a motion curve as the video's "pulse" (`anker.py`, `erleben.py`)
