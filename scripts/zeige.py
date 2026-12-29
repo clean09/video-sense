@@ -52,6 +52,11 @@ def parse_time(text):
     parts = text.strip().rstrip("s").split(":")
     if not 1 <= len(parts) <= 3 or not all(re.fullmatch(r"\d+(\.\d*)?|\.\d+", p) for p in parts):
         raise ValueError("not a time: %r (use 83.5, 1:23 or 1:02:03)" % text)
+    for i, p in enumerate(parts):
+        if i < len(parts) - 1 and "." in p:
+            raise ValueError("not a time: %r (use 83.5, 1:23 or 1:02:03)" % text)
+        if i > 0 and float(p) >= 60:
+            raise ValueError("not a time: %r (use 83.5, 1:23 or 1:02:03)" % text)
     seconds = 0.0
     for p in parts:
         seconds = seconds * 60 + float(p)

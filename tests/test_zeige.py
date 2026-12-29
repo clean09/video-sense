@@ -64,7 +64,7 @@ class Times(unittest.TestCase):
         self.assertEqual(zeige.parse_span("1:23-1:40", 200), (83, 100))
         self.assertEqual(zeige.parse_span("90-500", 200), (90, 200))
         self.assertEqual(zeige.parse_span("7", 200), (7, None))
-        for bad in ("abc", "5-2", "300", "1:2:3:4", "-3"):
+        for bad in ("abc", "5-2", "300", "1:2:3:4", "-3", "1:75", "1:99:99", "1.5:30"):
             with self.assertRaises(ValueError, msg=bad):
                 zeige.parse_span(bad, 200)
 
