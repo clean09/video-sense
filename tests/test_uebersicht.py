@@ -44,6 +44,27 @@ def make_folder(root, name, cuts=(), speech=(), text=None, size=(108, 192)):
 
 
 class Parts(unittest.TestCase):
+    def test_table_keeps_folder_and_shows_only_the_video_filename(self):
+        rows = []
+        paths = (("first", "/clips/a.mp4"), ("second", r"C:\clips\a.mov"), ("third", "/clips/p|q.mp4"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, path in paths:
+                folder = Path(tmp) / name
+                folder.mkdir()
+                video = {"pfad": path, "dauer": 2, "breite": 320, "hoehe": 180}
+                (folder / "anker.json").write_text(json.dumps({"video": video}), encoding="utf-8")
+                rows.append(uebersicht.row(folder))
+
+        text = uebersicht.table(rows, [], image=False)
+        self.assertIn("| 1 | first | a.mp4 |", text)
+        self.assertIn("| 2 | second | a.mov |", text)
+        self.assertIn("| 3 | third | p/q.mp4 |", text)
+        self.assertIn("| # | folder | file |", text)
+        for line in text.splitlines():
+            if line.startswith("|"):
+                self.assertNotIn("clips", line)
+                self.assertEqual(line.count("|"), 13)
+
     def test_colour_names(self):
         for code, name in (("#000000", "black"), ("#ffffff", "white"), ("#808080", "gray"), ("#c82828", "red"),
                            ("#06ad42", "green"), ("#215b89", "blue"), ("#5a3010", "brown")):
@@ -101,7 +122,7 @@ class Overview(unittest.TestCase):
             self.assertIn(part, text)
         self.assertIn('yes 2 words "hello there"', rows[1])
         self.assertIn("broken.mp4 (unreadable)", text)
-        self.assertEqual(rows[0].count("|"), 12)
+        self.assertEqual(rows[0].count("|"), 13)
         image = cv2.imread(str(written[1]))
         self.assertLessEqual(image.shape[0] * image.shape[1], uebersicht.MAX_PIXEL)
         self.assertTrue(aufraeumen.ist_ausgabe(target))

@@ -20,6 +20,7 @@ import zeitliste  # noqa: E402
 from erleben import _schriftzug, _wichtige_texte, zeit  # noqa: E402
 from sammelbild import GRUND, MAX_KANTE, MAX_PIXEL, SCHRIFT, WEISS, _schreibe  # noqa: E402
 from scripts.bilddatei import schreibe_bild  # noqa: E402
+from scripts.export import dateiname  # noqa: E402
 
 MARKER = "# video-sense batch overview"          # aufraeumen.py recognises the folder by this first line
 TEXT_NAME, IMAGE_NAME = "uebersicht.md", "uebersicht.jpg"
@@ -215,13 +216,13 @@ def table(rows, failed, image=True):
                                   statistics.median(r["per_min"] for r in rows),
                                   ", tempo %.0f-%.0f BPM" % (min(tempos), max(tempos)) if tempos else "",
                                   spoken, len(rows), written, len(rows))]
-    out += ["", "| # | folder | length | format | cuts/min (cuts) | BPM | key | speech | on-screen text | mood (sound), "
-            "light, colours | stands out |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    out += ["", "| # | folder | file | length | format | cuts/min (cuts) | BPM | key | speech | on-screen text | mood (sound), "
+            "light, colours | stands out |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for i, r in enumerate(rows, 1):
         v = r["video"]
         stands = (r.get("extreme", []) + r["notable"])[:4]
         out.append("| " + " | ".join(_cell(c) for c in (
-            i, r["folder"], zeit(r["duration"]), "%dx%d" % (v["breite"], v["hoehe"]),
+            i, r["folder"], dateiname(v.get("pfad")), zeit(r["duration"]), "%dx%d" % (v["breite"], v["hoehe"]),
             "%.0f (%d)" % (r["per_min"], r["cuts"]), "%.0f" % r["tempo"] if r["tempo"] else "-", r["key"],
             r["speech"], r["text"], "%s; %s" % (r["mood"], r["colours"]), "; ".join(stands))) + " |")
     if failed:
