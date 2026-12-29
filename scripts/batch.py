@@ -70,6 +70,9 @@ def main(argv=None):
     if not args:
         print(__doc__, file=sys.stderr)
         return 1
+    if args[0].startswith("-"):
+        print("Fehler: Zuerst den Ordner angeben: run.py batch <folder> [options]", file=sys.stderr)
+        return 1
     folder = Path(args[0]).expanduser()
     options = args[1:]
     if any(a in ("--out", "--ausgabe") or a.startswith(("--out=", "--ausgabe=")) for a in options):

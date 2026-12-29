@@ -49,6 +49,21 @@ class BatchTest(unittest.TestCase):
             code = batch.main([str(self.folder), *args])
         return code, out.getvalue(), err.getvalue(), calls
 
+    def test_folder_must_precede_options(self):
+        for args in (["--measure-only", str(self.folder)], ["--measure-only"], ["--lang", "en", str(self.folder)]):
+            with self.subTest(args=args), mock.patch.object(batch.subprocess, "run") as run:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(batch.main(args), 1)
+                self.assertIn("batch <folder> [options]", err.getvalue())
+                run.assert_not_called()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(batch.main(["--help"]), 0)
+        self.assertIn("batch <folder>", out.getvalue())
+
+        code, _, _, calls = self.run_batch("--measure-only")
+        self.assertEqual(code, 0)
+        self.assertEqual([call[-1] for call in calls], ["--measure-only"] * 3)
+
     def test_runs_each_video_in_order_and_skips_non_videos(self):
         code, out, err, calls = self.run_batch("--nur-anker")
         self.assertEqual(code, 0)
