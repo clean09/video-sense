@@ -156,8 +156,9 @@ The `ab/` folder contains a small program that learns taste: two short clips pla
 .venv\Scripts\python tests\test_bewegungsbild.py
 .venv\Scripts\python tests\test_wechselbild.py
 .venv\Scripts\python tests\test_wandern.py
-.venv\Scripts\python tests\test_stufen.py
 ```
+
+These are just a few of them. CI runs the full suite on every pull request; the complete list is in [`.github/workflows/test.yml`](.github/workflows/test.yml). `test_stufen.py` is the one exception: it is slow, does not run on GitHub, and is meant to be run locally.
 
 The noise tests generate their own videos. Measured scores (overlap of the found shape with the true shape, intersection over union): solid shapes 0.88 to 0.99; text reliable from about 60 px letter height, 0.66 to 0.81 at 30 px; lines thinner than 10 px around 0.6 when hidden by motion; flicker in alternating phase is lost when the recording has fewer frames per second than the flicker. No false alarms on 37 ordinary short videos.
 
