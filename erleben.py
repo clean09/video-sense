@@ -325,7 +325,8 @@ def angaben_zeilen(ordner):
     z = []
     song, kuenstler = a.get("song"), a.get("kuenstler")
     if song:
-        eigen = "original" in song.lower() or "originalton" in song.lower()
+        eigen = bool(re.match(r"(?:original (?:sound|audio)|originalton)\b",
+                              song.strip(), re.IGNORECASE))
         z.append(f"- Song (Angabe, nicht gemessen): **{_schriftzug(song, 120)}**"
                  + (f" von **{_schriftzug(kuenstler, 120)}**" if kuenstler else "")
                  + (" - das ist der eigene Ton des Erstellers, kein benannter Song" if eigen else ""))

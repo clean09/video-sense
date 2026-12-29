@@ -122,6 +122,13 @@ class AngabenZeilenTest(unittest.TestCase):
         self.assertIn("eigene Ton", zeilen[0])
         self.assertIn("Originalton - X", zeilen[0])
 
+    def test_song_title_containing_original_is_not_marked_as_own(self):
+        zeilen = self.zeilen_fuer(
+            {"song": "Original Prankster", "kuenstler": "The Offspring"})
+        self.assertEqual(len(zeilen), 1)
+        self.assertIn("Original Prankster", zeilen[0])
+        self.assertNotIn("eigene Ton", zeilen[0])
+
     def test_named_song_is_not_marked_as_own(self):
         zeilen = self.zeilen_fuer({"song": "Ein Song", "kuenstler": "Y"})
         self.assertEqual(len(zeilen), 1)
