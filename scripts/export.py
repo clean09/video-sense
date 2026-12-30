@@ -146,6 +146,8 @@ def exportiere_edl(ordner, scenes, fps, clip=""):
         sys.exit("No scenes found in the measurements. Run an analysis first.")
     if not fps:
         sys.exit("No frame rate (fps) found in the measurements.")
+    if timecode_basis(fps) > 100:
+        sys.exit("EDL cannot represent %s fps with two frame digits. Use --format csv instead." % fps)
     ziel = Path(ordner) / "schnitte.edl"
     titel = Path(ordner).name.replace("\n", " ").strip() or "video-sense"
     ziel.write_text(edl_text(titel, scenes, fps, clip), encoding="utf-8")

@@ -173,6 +173,22 @@ class ExportEdlTest(unittest.TestCase):
             self.assertEqual(Path(out.strip()).name, "schnitte.edl")
             self.assertTrue(Path(tmp, "schnitte.edl").is_file())
 
+    def test_edl_frame_field_is_limited_to_two_digits(self):
+        for fps in (119.88, 120):
+            with self.subTest(fps=fps), tempfile.TemporaryDirectory() as tmp:
+                schreibe(tmp, {"video": {"fps": fps}, "szenen": szenen(0, 0.9, 2), "schnitte": [0.9]})
+                with self.assertRaises(SystemExit) as error:
+                    export.exportiere(tmp, "edl")
+                self.assertIn(str(fps), str(error.exception))
+                self.assertIn("--format csv", str(error.exception))
+                self.assertFalse(Path(tmp, "schnitte.edl").exists())
+                self.assertTrue(Path(export.exportiere(tmp, "csv")).is_file())
+
+        for fps, expected in ((60, "00:00:00:54"), (100, "00:00:00:90")):
+            with self.subTest(fps=fps), tempfile.TemporaryDirectory() as tmp:
+                schreibe(tmp, {"video": {"fps": fps}, "szenen": szenen(0, 0.9, 2)})
+                self.assertEqual(edl_ereignisse(edl_text(tmp))[0][1], expected)
+
     def test_edl_missing_scenes_gives_message(self):
         with tempfile.TemporaryDirectory() as tmp:
             schreibe(tmp, {"video": {"fps": 25}, "schnitte": [1.0]})
