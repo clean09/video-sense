@@ -161,6 +161,16 @@ class Show(unittest.TestCase):
             self.assertIn("zeige", [f.name for f in aufraeumen.eigene(Path(tmp))])
 
 
+class OnScreenText(unittest.TestCase):
+    def test_repeated_words_are_absent_between_readings(self):
+        anker = measured("clip.mp4")
+        text = {"events": [{"start": t, "end": t + 2, "text": "SALE TODAY"} for t in (0, 8)]}
+        for start, end, visible in [(1, 2, True), (2, 8, False), (5, 6, False), (8, 9, True)]:
+            with self.subTest(start=start, end=end):
+                lines = zeige.facts(Path("."), anker, None, text, [], start, end)
+                self.assertEqual(any("SALE TODAY" in line for line in lines), visible)
+
+
 class UnreliableMusic(unittest.TestCase):
     def test_music_lines_are_marked(self):
         anker = measured("clip.mp4")

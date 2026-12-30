@@ -358,9 +358,11 @@ def facts(folder, anker, motion, text, shapes, start, end):
             parts.append("silent " + ", ".join(silent[:6]))
         out.append("Sound: " + ("; ".join(parts) or "nothing measured"))
 
+    # Group only overlapping readings so that a repeated title cannot span an empty gap.
+    readings = [e for e in (text or {}).get("events") or [] if e["start"] < end and e["end"] > start]
     # Only the kinds used here: the whole timeline of a long film takes seconds to build.
     events = sorted(zeitliste.sound_events(dict(anker, ton={"musik": (ton or {}).get("musik")}))
-                    + zeitliste.picture_events(anker, motion) + zeitliste.text_events(text)
+                    + zeitliste.picture_events(anker, motion) + zeitliste.text_events({"events": readings})
                     + zeitliste.shape_events(shapes, folder), key=lambda e: (e[0], e[1], e[2]))
     here = [e for e in events if e[0] < end and (e[0] >= start or _end_of(e) > start)]
     music = [e for e in here if e[1] == "MUSIK" and not e[2].startswith(("key ", "music analysis ends"))]
