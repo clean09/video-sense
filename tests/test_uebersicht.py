@@ -96,6 +96,21 @@ class Parts(unittest.TestCase):
         self.assertEqual(uebersicht.speech_cell({"video": {"hat_ton": True}, "ton": None}), "sound not measured")
         self.assertEqual(uebersicht.speech_cell({"video": {"hat_ton": False}, "ton": None}), "no sound")
 
+    def test_speech_cell_counts_characters_for_japanese_and_chinese(self):
+        for text, count in (("日本語の文章です", 8), ("你好，世界", 4)):
+            anker = {"video": {"hat_ton": True}, "ton": {"sprache": [{"text": text}]}}
+            self.assertIn("%d characters" % count, uebersicht.speech_cell(anker))
+
+    def test_speech_cell_keeps_word_count_for_english_with_a_japanese_name(self):
+        text = "Hello 田中, how are you today?"
+        anker = {"video": {"hat_ton": True}, "ton": {"sprache": [{"text": text}]}}
+        self.assertIn('6 words "Hello 田中, how are you today?"', uebersicht.speech_cell(anker))
+
+    def test_speech_cell_does_not_count_punctuation_or_symbols_as_characters(self):
+        text = "你好，世界！🙂 —"
+        anker = {"video": {"hat_ton": True}, "ton": {"sprache": [{"text": text}]}}
+        self.assertIn("4 characters", uebersicht.speech_cell(anker))
+
     def test_landscape_videos_among_upright_ones_get_two_rows(self):
         self.assertEqual(uebersicht.inner_grid(4, 16 / 9, 548, 244), (2, 2))
         self.assertEqual(uebersicht.inner_grid(4, 9 / 16, 548, 244), (4, 1))

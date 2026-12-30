@@ -76,8 +76,13 @@ def speech_cell(anker):
     said = " ".join(s["text"].strip() for s in segments)
     kind = "sung" if all(s.get("gesungen") for s in segments) else "yes"
     language = segments[0].get("sprache") or ton.get("sprache_sprache")
-    return "%s%s %d words %s" % (kind, " (%s)" % language if language else "", len(said.split()),
-                                 _schriftzug(said, 50))
+    alphanumeric = sum(c.isalnum() for c in said)
+    no_space_script = sum(c.isalnum() for c in said if zeitliste.NO_SPACES.fullmatch(c))
+    if no_space_script > alphanumeric / 2:
+        count, unit = alphanumeric, "characters"
+    else:
+        count, unit = len(said.split()), "words"
+    return "%s%s %d %s %s" % (kind, " (%s)" % language if language else "", count, unit, _schriftzug(said, 50))
 
 
 def text_cell(text):
