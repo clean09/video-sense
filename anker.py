@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """anker.py - gemessene Fakten (Anker) und Bilder zu einem Video.
 
-Aufruf:  python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music] [--erlaube-lang]
+Aufruf:  python anker.py <video> <ausgabeordner> [--ohne-sprache|--no-speech] [--ohne-klang|--no-listening] [--ohne-musik|--no-music] [--erlaube-lang|--allow-long]
 Import:  from anker import analysiere; d = analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlaube_lang=False)
 
 Schreibt anker.json, zeitachse.png, streifen/, uebergaenge/, spuren/ in den Ausgabeordner.
@@ -1286,20 +1286,41 @@ def _messe(video, ausgabeordner, info, bild_analyse, sprache, klang, musik):
     return ergebnis
 
 
+_NO_SPEECH_FLAGS = frozenset({"--ohne-sprache", "--no-speech"})
+_NO_LISTENING_FLAGS = frozenset({"--ohne-klang", "--no-listening"})
+_NO_MUSIC_FLAGS = frozenset({"--ohne-musik", "--no-music"})
+_ALLOW_LONG_FLAGS = frozenset({"--erlaube-lang", "--allow-long"})
+_KNOWN_FLAGS = _NO_SPEECH_FLAGS | _NO_LISTENING_FLAGS | _NO_MUSIC_FLAGS | _ALLOW_LONG_FLAGS
+_USAGE = (
+    "Aufruf: python anker.py <video> <ausgabeordner> "
+    "[--ohne-sprache|--no-speech] [--ohne-klang|--no-listening] "
+    "[--ohne-musik|--no-music] [--erlaube-lang|--allow-long]"
+)
+
+
 def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
-    sprache = "--ohne-sprache" not in argv
-    if len(args) != 2:
-        print("Aufruf: python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music] [--erlaube-lang]", file=sys.stderr)
+    flag_args = [a for a in argv[1:] if a.startswith("-")]
+    args = [a for a in argv[1:] if not a.startswith("-")]
+    unknown = [f for f in flag_args if f not in _KNOWN_FLAGS]
+    if unknown:
+        print("Unbekannter Schalter / Unknown option: %s" % ", ".join(unknown), file=sys.stderr)
+        print(_USAGE, file=sys.stderr)
         return 2
+    if len(args) != 2:
+        print(_USAGE, file=sys.stderr)
+        return 2
+    flags = set(flag_args)
+    sprache = not (flags & _NO_SPEECH_FLAGS)
+    klang = not (flags & _NO_LISTENING_FLAGS)
+    musik = not (flags & _NO_MUSIC_FLAGS)
+    erlaube_lang = bool(flags & _ALLOW_LONG_FLAGS)
     problem = ffmpeg_problem()
     if problem:
         print(problem, file=sys.stderr)
         return 1
     try:
-        d = analysiere(args[0], args[1], sprache=sprache, klang="--ohne-klang" not in argv,
-                      musik="--ohne-musik" not in argv and "--no-music" not in argv,
-                      erlaube_lang="--erlaube-lang" in argv)
+        d = analysiere(args[0], args[1], sprache=sprache, klang=klang,
+                      musik=musik, erlaube_lang=erlaube_lang)
     except FileNotFoundError as e:
         print("Fehler: %s" % e, file=sys.stderr)
         return 1
