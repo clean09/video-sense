@@ -105,6 +105,29 @@ class BatchTest(unittest.TestCase):
         self.assertIn("Keine Videodateien", err.getvalue())
         self.assertIn("Ordner nicht gefunden", err.getvalue())
 
+    def test_an_unknown_option_stops_before_any_video_and_keeps_the_old_overview(self):
+        """#166: a mistyped option failed for every video and removed an earlier run's overview."""
+        earlier = self.root / "out" / "uebersicht-videos-abc123"
+        earlier.mkdir(parents=True)
+        (earlier / "uebersicht.md").write_text("earlier run", encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(batch.subprocess, "run") as run, \
+                mock.patch.object(batch, "overview") as write_overview, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = batch.main([str(self.folder), "--no-txt"])
+        self.assertEqual(code, 1)
+        run.assert_not_called()
+        write_overview.assert_not_called()
+        self.assertIn("--no-txt", err.getvalue())
+        self.assertNotIn("FEHLER", out.getvalue())
+        self.assertEqual((earlier / "uebersicht.md").read_text(encoding="utf-8"), "earlier run")
+
+    def test_a_readable_option_still_runs_every_video(self):
+        code, _, _, calls = self.run_batch("--nur-anker", "--ohne-text")
+        self.assertEqual(code, 0)
+        self.assertEqual([Path(c[2]).name for c in calls], ["a.MOV", "b.mp4", "c.mkv"])
+        self.assertEqual(calls[0][-2:], ["--nur-anker", "--ohne-text"])
+
     def test_run_py_resolves_batch(self):
         script, rest = run_cli.resolve(["batch", "folder", "--nur-anker"])
         self.assertEqual(script, ROOT / "scripts" / "batch.py")
