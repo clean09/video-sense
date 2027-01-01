@@ -1320,9 +1320,12 @@ def _langbericht(a, video, ordner, anker, strom, modell, motion, text, text_fehl
 
 
 def _budget(wert):
-    zahl = float(wert)
+    try:
+        zahl = float(wert)
+    except (TypeError, ValueError) as error:
+        raise argparse.ArgumentTypeError("must be 0 (no limit) or a positive number of seconds") from error
     if not zahl >= 0:
-        raise argparse.ArgumentTypeError("must be 0 (no limit) or positive")
+        raise argparse.ArgumentTypeError("must be 0 (no limit) or a positive number of seconds")
     return zahl
 
 
