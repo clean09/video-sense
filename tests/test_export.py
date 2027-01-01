@@ -309,6 +309,21 @@ class ExportEdlTest(unittest.TestCase):
             self.assertIn(key, helper)
             self.assertNotIn(key, rest)
 
+    def test_unwritable_output_gives_clear_message(self):
+        for fmt, filename in (("csv", "ereignisse.csv"), ("edl", "schnitte.edl")):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as tmp:
+                schreibe(tmp, {"video": {"fps": 25}, "schnitte": [1.0], "szenen": szenen(0.0, 1.0)})
+                ziel = Path(tmp) / filename
+                ziel.write_text("locked", encoding="utf-8")
+                ziel.chmod(0o444)
+                try:
+                    with self.assertRaises(SystemExit) as cm:
+                        export.exportiere(tmp, fmt)
+                    self.assertIn("Could not write", str(cm.exception))
+                    self.assertIn(filename, str(cm.exception))
+                finally:
+                    ziel.chmod(0o644)
+
 
 if __name__ == "__main__":
     unittest.main()
