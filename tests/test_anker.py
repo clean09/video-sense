@@ -302,7 +302,7 @@ def pruefe_schalter():
     rc, args, fehler = lauf(["--gibt-es-nicht"])
     pruefe("Unbekannter Schalter wird gemeldet",
            rc == 2 and "Unbekannter Schalter" in fehler and "--gibt-es-nicht" in fehler,
-           "%s %s" % (rc, fehler.getvalue().strip()))
+           "%s %s" % (rc, fehler.strip()))
     fehler = io.StringIO()
     with contextlib.redirect_stderr(fehler):
         rc = anker.main(["anker.py"])
