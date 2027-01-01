@@ -1502,8 +1502,11 @@ def _messen(a, video, ordner, t0, stempel=None):
 
 
 def main():
-    import kapitel
     a = parse_args()
+    if a.ausgabe and Path(a.ausgabe).is_file():
+        sys.exit("--out must be a folder")
+
+    import kapitel
     AUSFUEHRLICH[0] = a.verbose
     problem = ffmpeg_problem()
     if problem:
