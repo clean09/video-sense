@@ -134,13 +134,23 @@ def edl_text(titel, scenes, fps, clip=""):
     return "\n".join(zeilen)
 
 
+def write_error(ziel, error):
+    message = "Could not write %s: %s" % (ziel, error.strerror or error)
+    if isinstance(error, PermissionError):
+        message += ". Is it open in another program?"
+    sys.exit(message)
+
+
 def exportiere_csv(ordner, cuts, beats, fps):
     ziel = Path(ordner) / "ereignisse.csv"
-    with open(ziel, "w", encoding="utf-8", newline="") as fh:
-        schreiber = csv.writer(fh)
-        schreiber.writerow(["type", "seconds", "frame"])
-        for typ, t, frame in ereignisse(cuts, beats, fps):
-            schreiber.writerow([typ, t, frame])
+    try:
+        with open(ziel, "w", encoding="utf-8", newline="") as fh:
+            schreiber = csv.writer(fh)
+            schreiber.writerow(["type", "seconds", "frame"])
+            for typ, t, frame in ereignisse(cuts, beats, fps):
+                schreiber.writerow([typ, t, frame])
+    except OSError as e:
+        write_error(ziel, e)
     return ziel
 
 
@@ -153,7 +163,10 @@ def exportiere_edl(ordner, scenes, fps, clip=""):
         sys.exit("EDL cannot represent %s fps with two frame digits. Use --format csv instead." % fps)
     ziel = Path(ordner) / "schnitte.edl"
     titel = Path(ordner).name.replace("\n", " ").strip() or "video-sense"
-    ziel.write_text(edl_text(titel, scenes, fps, clip), encoding="utf-8")
+    try:
+        ziel.write_text(edl_text(titel, scenes, fps, clip), encoding="utf-8")
+    except OSError as e:
+        write_error(ziel, e)
     return ziel
 
 
