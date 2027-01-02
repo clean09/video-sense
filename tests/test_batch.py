@@ -110,6 +110,15 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(script, ROOT / "scripts" / "batch.py")
         self.assertEqual(rest, ["folder", "--nur-anker"])
 
+    def test_skips_hidden_files(self):
+        (self.folder / "._holiday.mp4").write_bytes(b"x")
+        (self.folder / ".hidden.mkv").write_bytes(b"x")
+        code, out, err, calls = self.run_batch("--nur-anker")
+        self.assertEqual(code, 0)
+        self.assertEqual([Path(c[2]).name for c in calls], ["a.MOV", "b.mp4", "c.mkv"])
+        self.assertNotIn("._holiday.mp4", out)
+        self.assertNotIn(".hidden.mkv", out)
+
 
 if __name__ == "__main__":
     unittest.main()
