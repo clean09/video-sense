@@ -91,6 +91,23 @@ class ExportTest(unittest.TestCase):
             self.assertIn("anker.json", str(cm.exception))
 
 
+class ExportWriteErrorTest(unittest.TestCase):
+    def test_unwritable_output_gives_message(self):
+        for fmt, name in (("csv", "ereignisse.csv"), ("edl", "schnitte.edl")):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as tmp:
+                schreibe(tmp, {"video": {"fps": 25}, "szenen": szenen(0, 1)})
+                # A directory blocks file creation even when running as root.
+                (Path(tmp) / name).mkdir()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / "export.py"), tmp, "--format", fmt],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Could not write", result.stderr)
+                self.assertIn(name, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+
 class ExportEdlTest(unittest.TestCase):
     def test_edl_25fps_exact(self):
         with tempfile.TemporaryDirectory() as tmp:
