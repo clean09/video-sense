@@ -3,6 +3,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -51,6 +52,26 @@ def edl_ereignisse(text):
 
 
 class ExportTest(unittest.TestCase):
+    def test_edl_preserves_one_clip_label_per_event(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            schreibe(tmp, {"video": {"fps": 25, "pfad": "/clips/one\rtwo\r\nthree.mp4"},
+                           "szenen": szenen(0.0, 1.2, 3.0)})
+            lines = edl_text(tmp).splitlines()
+            labels = [line.split(": ", 1)[1] for line in lines if line.startswith("* FROM CLIP NAME: ")]
+            expected = ["one two three.mp4"] * 2
+            if os.environ.get("CHECK_ROWFOX") == "1":
+                from rowfox.core import compare_files
+
+                for name, values in (("expected", expected), ("actual", labels)):
+                    with (folder / (name + ".csv")).open("w", newline="", encoding="utf-8") as stream:
+                        writer = csv.writer(stream)
+                        writer.writerow(["event", "clip"])
+                        writer.writerows(enumerate(values, 1))
+                report = compare_files(str(folder / "expected.csv"), str(folder / "actual.csv"), "event", [])
+                self.assertEqual(report["status"], "PASS", report["findings"])
+            self.assertEqual(labels, expected)
+
     def test_cuts_and_beats_sorted(self):
         with tempfile.TemporaryDirectory() as tmp:
             schreibe(tmp, {"video": {"fps": 25}, "schnitte": [2.0, 0.5],

@@ -32,6 +32,11 @@ NTSC_FPS = (
 )
 
 
+def single_line(text):
+    """Keep CR, LF and CRLF inside labels from splitting EDL records."""
+    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+
+
 def dateiname(pfad):
     """Last path component, accepting both POSIX `/` and Windows `\\` separators."""
     if pfad is None:
@@ -39,7 +44,7 @@ def dateiname(pfad):
     text = str(pfad).strip().replace("\\", "/").rstrip("/")
     if not text:
         return ""
-    return text.rsplit("/", 1)[-1].replace("\n", " ")
+    return single_line(text.rsplit("/", 1)[-1])
 
 
 def lies_messungen(ordner):
@@ -149,7 +154,7 @@ def exportiere_edl(ordner, scenes, fps, clip=""):
     if timecode_basis(fps) > 100:
         sys.exit("EDL cannot represent %s fps with two frame digits. Use --format csv instead." % fps)
     ziel = Path(ordner) / "schnitte.edl"
-    titel = Path(ordner).name.replace("\n", " ").strip() or "video-sense"
+    titel = single_line(Path(ordner).name).strip() or "video-sense"
     ziel.write_text(edl_text(titel, scenes, fps, clip), encoding="utf-8")
     return ziel
 
