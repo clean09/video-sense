@@ -63,6 +63,30 @@ def overview(folder, measured):
     return written
 
 
+def readable_options(options, video):
+    """Whether erleben.py reads options, which it says once here instead of for every video.
+
+    A mistyped option used to fail for every video and take an earlier run's overview with it (#166),
+    so the options are read once against the first video before the loop starts; nothing is started
+    and no overview is written when they cannot be read."""
+    sys.path.insert(0, str(ROOT))
+    import contextlib
+    import io
+
+    import erleben
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(said):
+            erleben.parse_args([str(video), *options])
+    except SystemExit:
+        reason = next((line for line in reversed(said.getvalue().splitlines()) if line.strip()), "")
+        reason = reason.split("error: ", 1)[-1].strip()
+        print(f"Fehler: {reason or 'Die Optionen stimmen nicht.'} Kein Video wurde gestartet, und die Uebersicht "
+              "eines frueheren Laufs bleibt.", file=sys.stderr)
+        return False
+    return True
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if any(a in ("-h", "--help") for a in args):
@@ -86,6 +110,8 @@ def main(argv=None):
     dateien = videos(folder)
     if not dateien:
         print(f"Fehler: Keine Videodateien in {folder} gefunden.", file=sys.stderr)
+        return 1
+    if not readable_options(options, dateien[0]):
         return 1
     failed, measured = 0, []
     for i, video in enumerate(dateien, 1):
