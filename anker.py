@@ -820,16 +820,24 @@ def _segment_lists(segments, sung=False):
     return liste, woerter
 
 
+def lade_whisper():
+    if "m" not in _WHISPER:
+        from faster_whisper import WhisperModel
+        try:
+            _WHISPER["m"] = WhisperModel("small", device="cpu", compute_type="int8", local_files_only=True)
+        except Exception:
+            _WHISPER["m"] = WhisperModel("small", device="cpu", compute_type="int8")
+    return _WHISPER["m"]
+
+
 def erkenne_sprache_woerter(wav, mit_fehler=False):
     """Gibt Segmente, Sprache und Wortzeiten zurück, optional mit Fehlergrund."""
     try:
-        from faster_whisper import WhisperModel
-        if "m" not in _WHISPER:
-            _WHISPER["m"] = WhisperModel("small", device="cpu", compute_type="int8")
-        segs, info = _WHISPER["m"].transcribe(wav, vad_filter=True, beam_size=1, word_timestamps=True)
+        modell = lade_whisper()
+        segs, info = modell.transcribe(wav, vad_filter=True, beam_size=1, word_timestamps=True)
         liste, woerter = _segment_lists(segs)
         if len(woerter) < SUNG_BELOW_WORDS:
-            segs2, info2 = _WHISPER["m"].transcribe(wav, vad_filter=False, beam_size=5, word_timestamps=True,
+            segs2, info2 = modell.transcribe(wav, vad_filter=False, beam_size=5, word_timestamps=True,
                                                 temperature=SUNG_TEMPERATURES)
             sung = plausible_lyrics(segs2)
             if sung:
