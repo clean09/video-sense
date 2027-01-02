@@ -159,10 +159,7 @@ def _listen(segments, info, horcher, sung=False, ab=0.0):
 
 
 def _whisper():
-    from faster_whisper import WhisperModel
-    if "m" not in anker._WHISPER:
-        anker._WHISPER["m"] = WhisperModel("small", device="cpu", compute_type="int8")
-    return anker._WHISPER["m"]
+    return anker.lade_whisper()
 
 
 def sprech_teile(audio):
