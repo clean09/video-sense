@@ -1,5 +1,7 @@
 """Unreadable files and failed downloads end with one clear error line, no traceback.
 quelle.json is only used for the video it was made for."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -17,6 +19,15 @@ import erleben  # noqa: E402
 
 
 class OptionsTest(unittest.TestCase):
+    def test_invalid_text_budget_has_a_helpful_error(self):
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error), self.assertRaises(SystemExit) as ctx:
+            erleben.parse_args(["clip.mp4", "--text-budget", "abc"])
+
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("0 (no limit) or a positive number of seconds", error.getvalue())
+        self.assertNotIn("invalid _budget value", error.getvalue())
+
     def test_english_aliases_keep_the_same_settings(self):
         german = erleben.parse_args(["clip.mp4", "--nur-anker", "--ohne-sprache", "--ohne-klang",
                                      "--ohne-verborgen", "--ausgabe", "results", "--frage", "Why?"])
