@@ -30,18 +30,19 @@ class CliTest(unittest.TestCase):
             )
             output = str(root / "out")
             cases = [
-                [str(root / "missing.mp4"), output],
-                [str(video), output, "--ausschnitt", "1,2"],
-                [str(video), output, "--von"],
-                [str(video), output, "--von", "3", "--bis", "1"],
-                [str(video), output, "--ausschnitt", "0,0,9999,9999"],
+                ([str(root / "missing.mp4"), output], "video file not found"),
+                ([str(video), output, "--ausschnitt", "1,2"], "expected four integers"),
+                ([str(video), output, "--von"], "expected one argument"),
+                ([str(video), output, "--von", "3", "--bis", "1"], "invalid time range"),
+                ([str(video), output, "--ausschnitt", "0,0,9999,9999"], "crop lies outside"),
             ]
-            for args in cases:
+            for args, expected in cases:
                 with self.subTest(args=args):
                     result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertEqual(len((result.stdout + result.stderr).splitlines()), 1)
                     self.assertNotIn("Traceback", result.stdout + result.stderr)
+                    self.assertIn(expected, result.stderr)
             self.assertFalse(Path(output).exists())
 
             valid = subprocess.run([sys.executable, str(SCRIPT), str(video), output], capture_output=True, text=True)

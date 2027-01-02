@@ -25,11 +25,11 @@ from scripts.bilddatei import lese_bild, schreibe_bild
 from scripts.videodatei import oeffne_video, zum_bild
 
 
-MIN_FLUSS = 0.02    # Pixel pro Bild: darunter gilt ein Bildpunkt als ruhend (sonst ist Stetigkeit = 0/0 = Zufall)
+MIN_FLUSS = 0.02    # Pixels per frame: below this, a pixel is considered stationary (otherwise consistency is 0/0 = random)
 
 
 def _halb_karten(einzeln, teil, g=3.0):
-    """Bewegung und Stetigkeit nur aus einem Teil der Bildpaare (fuer die Halbierungsprobe der Tests)."""
+    """Motion and consistency from only part of the frame pairs (for the tests' halving check)."""
     m = cv2.GaussianBlur(np.mean([einzeln[j] for j in teil], 0), (0, 0), g)
     bt = np.mean([np.hypot(einzeln[j][..., 0], einzeln[j][..., 1]) for j in teil], 0)
     st = cv2.GaussianBlur(np.hypot(m[..., 0], m[..., 1]) / (cv2.GaussianBlur(bt, (0, 0), g) + MIN_FLUSS), (0, 0), 2.0)
@@ -50,7 +50,7 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
     stand["pos"] = erstes
 
     def lies(i):
-        """Bild i, fortlaufend gelesen (ein Sprung pro Aufruf waere bei grossen Videos viel langsamer)."""
+        """Read frame i continuously (a seek for every call would be much slower for large videos)."""
         if stand["nr"] == i:
             return stand["bild"]
         if i < stand["pos"]:
@@ -88,17 +88,17 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
     cap.release()
     if not paare:
         return None
-    mittel = summe / paare                                   # Pixel pro Bild, ueber die Zeit gemittelt
-    glaett = 1.5 if fein else 3.0                            # fein=True: kleineres Fenster und weniger Glaettung fuer duenne Linien
+    mittel = summe / paare                                   # Pixels per frame, averaged over time
+    glaett = 1.5 if fein else 3.0                            # fein=True: smaller window and less smoothing for thin lines
     mittel = cv2.GaussianBlur(mittel, (0, 0), glaett)
     fx, fy = mittel[..., 0], mittel[..., 1]
     staerke = np.hypot(fx, fy)
     grenze = float(np.percentile(staerke, 99)) or 1e-6
-    # Stetigkeit: 1 = der Punkt bewegt sich immer gleich, 0 = er zappelt ohne Richtung (Flimmern).
-    # Findet Formen auch dann, wenn aussen in jedem Bild neues Rauschen steht.
+    # Consistency: 1 = the point moves consistently, 0 = it jitters without direction (flicker).
+    # Finds shapes even when the outside contains newly generated noise in every frame.
     stetig = cv2.GaussianBlur(staerke / (cv2.GaussianBlur(betrag / paare, (0, 0), 3.0) + MIN_FLUSS), (0, 0), 2.0)
     schreibe_bild(os.path.join(ordner, "stetigkeit.png"), np.clip(255 * stetig, 0, 255).astype(np.uint8))
-    # Zeitfenster: dieselbe Messung in kurzen Abschnitten nebeneinander, fuer Formen, die wandern oder sich aendern.
+    # Time windows: the same measurement in short sections side by side, for shapes that move or change.
     if fenster and paare >= 2 * fenster:
         teile = []
         for teil in np.array_split(np.arange(paare), fenster):
@@ -109,7 +109,7 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
             h[..., 1] = 255
             h[..., 2] = np.clip(255 * st / (float(np.percentile(st, 99)) or 1e-6), 0, 255).astype(np.uint8)
             teile.append(cv2.cvtColor(h, cv2.COLOR_HSV2BGR))
-            if roh:                                         # Rohwerte nur fuer die Tests
+            if roh:                                         # Raw values for tests only
                 np.save(os.path.join(ordner, f"fenster_{len(teile):02d}.npy"), m)
         schreibe_bild(os.path.join(ordner, "zeitfenster.png"), np.hstack(teile))
 
@@ -125,7 +125,7 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
     schreibe_bild(os.path.join(ordner, "bewegung_x.png"), grau_bild(fx))
     schreibe_bild(os.path.join(ordner, "bewegung_y.png"), grau_bild(fy))
 
-    # Kennzahl: Gibt es zwei Gruppen, die sich klar verschieden bewegen (z. B. innen gegen aussen)?
+    # Metric: Are there two groups with clearly different motion (for example, inside versus outside)?
     achse = fx if np.std(fx) >= np.std(fy) else fy
     schwelle = float(np.median(achse))
     oben, unten = achse[achse > schwelle], achse[achse <= schwelle]
@@ -139,9 +139,9 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
         "anteil_gegenlaeufig": round(float(min((achse > 0).mean(), (achse < 0).mean())), 3),
         "bild": os.path.join(ordner, "bewegungsbild.png"),
     }
-    if roh:                                                  # Rohkarten fuer die Tests (Pixel pro Bild bzw. 0..1)
+    if roh:                                                  # Raw maps for tests (pixels per frame or 0..1)
         aus["roh"] = {"fx": fx, "fy": fy, "stetig": stetig}
-        if paare >= 4:                                       # Halbierungsprobe: gerade und ungerade Paare getrennt
+        if paare >= 4:                                       # Halving check: even and odd pairs separated
             a = _halb_karten(einzeln, range(0, paare, 2), glaett)
             b = _halb_karten(einzeln, range(1, paare, 2), glaett)
             aus["roh_a"] = {"fx": a[0], "fy": a[1], "stetig": a[2]}
@@ -150,15 +150,15 @@ def bewegungsbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_paare=2
 
 
 def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=300, fein=False, breite_max=None):
-    """Macht sichtbar, was nur im Flimmern steckt (Pixel gehen an und aus, nichts bewegt sich).
+    """Makes visible what appears only in flicker (pixels switch on and off, with no motion).
 
-    Misst je Bildpunkt ueber aufeinanderfolgende Bilder:
-      wechselrate.png   wie stark er sich von Bild zu Bild aendert (hell = flimmert viel)
-      wechseltakt.png   ob er eher bei geraden oder ungeraden Bildern wechselt (hell/dunkel = verschiedener Takt)
-      wechselzwei.png   Aenderung ueber zwei Bilder im Verhaeltnis zur Aenderung ueber eins
-                        (dunkel = kippt regelmaessig hin und her, hell = wird zufaellig neu gewuerfelt)
-    fein=True glaettet weniger (2 statt 4 px): fuer duenne Linien und kleine Schrift, dafuer etwas rauschiger.
-    Rueckgabe "roh_a"/"roh_b": dieselben Karten aus der ersten bzw. zweiten Haelfte der Bilder (Halbierungsprobe).
+    Measures each pixel across successive frames:
+      wechselrate.png   how much it changes from frame to frame (bright = much flicker)
+      wechseltakt.png   whether it changes more on even or odd frames (bright/dark = different timing)
+      wechselzwei.png   change across two frames relative to change across one
+                        (dark = regularly flips back and forth, bright = randomly reshuffled)
+    fein=True smooths less (2 instead of 4 px): for thin lines and small text, but somewhat noisier.
+    Return "roh_a"/"roh_b": the same maps from the first and second halves of the frames (halving check).
     """
     os.makedirs(ordner, exist_ok=True)
     cap, fps, anzahl = oeffne_video(video, bis)
@@ -167,7 +167,7 @@ def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=30
     grenze_n = int(((bis - von) if bis else 1e9) * fps)
     vorhanden = anzahl - start
     soll_n = max(4, min(max_bilder, grenze_n, vorhanden if vorhanden > 0 else max_bilder))
-    halb = soll_n // 2                                     # ab hier zaehlen die Bilder zur zweiten Haelfte
+    halb = soll_n // 2                                     # from here, frames count toward the second half
     vor1 = vor2 = None
     teile = [{"rate": None, "takt": None, "zwei": None, "nr": 0, "nz": 0} for _ in range(2)]
     n = 0
@@ -178,7 +178,7 @@ def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=30
         if ausschnitt:
             x, y, b, h = ausschnitt
             bild = bild[y:y + h, x:x + b]
-        if breite_max and bild.shape[1] > breite_max:       # fuer schnelle Vorpruefungen verkleinern
+        if breite_max and bild.shape[1] > breite_max:       # reduce for quick preliminary checks
             f = breite_max / bild.shape[1]
             bild = cv2.resize(bild, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
         g = cv2.cvtColor(bild, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
@@ -204,9 +204,9 @@ def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=30
     rate, takt, zwei = summe("rate") / nr, summe("takt") / nr, summe("zwei") / nz
     weich = lambda k, s=(2.0 if fein else 4.0): cv2.GaussianBlur(k, (0, 0), s)
     r, tk = weich(rate), weich(takt)
-    # Zwei-Karte: Aenderung ueber zwei Bilder, geteilt durch die groesste Rate im Bild (also linear). Als punktweises
-    # Verhaeltnis zur Rate "blutete" sie ueber den Rand jeder Form hinaus (am Rand ist die Rate klein, das Verhaeltnis aber
-    # wie im Inneren) und machte Formen dick.
+    # Two-frame map: change across two frames divided by the greatest rate in the image (thus linear).
+    # As a per-pixel ratio to the rate, it bled across every shape boundary (at the edge the rate is low but
+    # the ratio is like the interior) and made shapes thick.
     z = weich(zwei) / (float(np.percentile(r, 99)) + 1e-4)
 
     def spreize(k):
@@ -216,7 +216,7 @@ def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=30
     schreibe_bild(os.path.join(ordner, "wechselrate.png"), spreize(r))
     schreibe_bild(os.path.join(ordner, "wechseltakt.png"), spreize(tk))
     schreibe_bild(os.path.join(ordner, "wechselzwei.png"), spreize(z))
-    # Kontrast je Karte: Abstand der hellen und dunklen Haelfte in Einheiten des Bildrauschens in der Karte
+    # Contrast per map: distance between the bright and dark halves in units of fine image noise
     def kontrast(k):
         fein = k - weich(k, 12.0)
         return float((np.percentile(k, 95) - np.percentile(k, 5)) / (np.std(fein) + 1e-9))
@@ -238,10 +238,10 @@ def wechselbild(video, ordner, ausschnitt=None, von=0.0, bis=None, max_bilder=30
 
 
 def verlauf(video, ordner, ausschnitt=None, von=0.0, bis=None, fenster_s=0.2, max_fenster=16):
-    """Fuer Formen, die sich selbst durchs Bild bewegen: viele kurze Zeitfenster nebeneinander.
+    """For shapes that move themselves across the image: many short time windows side by side.
 
-    Schreibt verlauf.png: oben je Fenster das Bewegungsbild, unten die deutlichste Flimmer-Karte, mit Zeitstempel.
-    Kurze Fenster (0.2 s) verschmieren eine schnelle Form weniger, sind dafuer etwas verrauschter.
+    Writes verlauf.png: in each window, the motion image above and the strongest flicker map below, with timestamps.
+    Short windows (0.2 s) blur a fast shape less, but are somewhat noisier.
     """
     os.makedirs(ordner, exist_ok=True)
     cap, fps, n = oeffne_video(video, bis)
@@ -290,23 +290,23 @@ def verlauf(video, ordner, ausschnitt=None, von=0.0, bis=None, fenster_s=0.2, ma
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Ist etwas versteckt? Auswahl der verlaesslichsten Karte (Halbierungsprobe) und Pruefung, ob die Form im Einzelbild
-# ohnehin zu sehen ist. Wird von erleben.py und den Tests benutzt.
+# Is something hidden? Choose the most reliable map (halving check) and verify whether the shape is already visible
+# in a single frame. Used by erleben.py and the tests.
 # ----------------------------------------------------------------------------------------------------------------
-MIN_AUSSCHLAG = {"bewegung": 0.02, "stetig": 0.02, "wechsel": 0.01}     # absolute Untergrenzen (Pixel/Bild bzw. Grauwert 0..1)
-SCHWELLE_ZUVERLAESSIG = 0.9          # Halbierungsprobe: Zufallsrauschen nahe 0; normale Videos mit echter Bewegung bis ca. 0.75, versteckte Formen ab ca. 0.93
-SCHWELLE_SICHTBAR_Z = 0.5            # Hell-/Farbunterschied innen/aussen im Einzelbild (in Streuungen des Bildes)
-SCHWELLE_SICHTBAR_KANTE = 1.5        # Kantenstaerke am Rand der Flaeche im Verhaeltnis zum Rest des Bildes
-SCHWELLE_SICHTBAR_KORR = 0.4         # |Korrelation| der Karte mit Bildmerkmalen des Einzelbilds
+MIN_AUSSCHLAG = {"bewegung": 0.02, "stetig": 0.02, "wechsel": 0.01}     # absolute thresholds (pixels/frame or gray value 0..1)
+SCHWELLE_ZUVERLAESSIG = 0.9          # halving check: random noise near 0; normal videos with real motion up to about 0.75, hidden shapes about 0.93+
+SCHWELLE_SICHTBAR_Z = 0.5            # brightness/color difference inside/outside in a single frame (in image deviations)
+SCHWELLE_SICHTBAR_KANTE = 1.5        # edge strength around the shape relative to the rest of the image
+SCHWELLE_SICHTBAR_KORR = 0.4         # absolute correlation of the map with single-frame image features
 
 
 def _rand(form):
-    """Randstreifen (px), der nicht gewertet wird: dort liefert jeder optische Fluss Unsinn."""
+    """Border strip (px) that is excluded from evaluation: every optical flow result is unreliable there."""
     return max(10, int(0.0875 * min(form[0], form[1])))
 
 
 def otsu_wert(v):
-    """Otsu-Schwelle und Trennschaerfe (Varianz zwischen den Klassen / Gesamtvarianz) fuer einen Wertevektor."""
+    """Otsu threshold and separation (between-class variance / total variance) for a value vector."""
     lo, hi = np.percentile(v, 0.5), np.percentile(v, 99.5)
     hist, kanten = np.histogram(np.clip(v, lo, hi), 128, range=(lo, hi + 1e-12))
     p = hist / max(1, hist.sum())
@@ -321,15 +321,15 @@ def otsu_wert(v):
 
 
 def kontrast(k):
-    """Abstand zwischen heller und dunkler Haelfte (5- bis 95-Perzentil) in Einheiten des feinen Rauschens der Karte."""
+    """Distance between bright and dark halves (5th to 95th percentile) in units of the map's fine noise."""
     fein = k - cv2.GaussianBlur(k, (0, 0), 12.0)
     return float((np.percentile(k, 95) - np.percentile(k, 5)) / (np.std(fein) + 1e-9))
 
 
 def maske_aus_karte(k, rand=None):
-    """Form aus einer Karte: Otsu, die kleinere Klasse ist die Form; danach wird im Rest noch nach einer
-    schwaecheren Gruppe gesucht (Formen mit verschieden starkem Signal), nur wenn sie klar abgesetzt ist (eta >= 0,75).
-    Feinschnitt: Rand jeder Form bei halber Hoehe ihres eigenen Plateaus. Gibt (maske, kontrast) zurueck."""
+    """Shape from a map: Otsu, with the smaller class as the shape; then search the remainder for a weaker
+    group (shapes with signal of differing strength), only when it is clearly separated (eta >= 0.75).
+    Fine cut: trim the edge of each shape at half the height of its own plateau. Returns (mask, contrast)."""
     R = rand or _rand(k.shape)
     kk = k[R:-R, R:-R].astype(np.float64)
     c = kontrast(kk.astype(np.float32))
@@ -367,8 +367,8 @@ def _karten(fx, fy, stetig, wk, med):
 
 
 def zuverlaessigkeit(a, b, rand=None):
-    """Halbierungsprobe: Gleichen sich die Karten aus zwei getrennten Haelften der Bilder?
-    Echte Struktur ist in beiden da (Korrelation nahe 1), Zufallsrauschen nicht (nahe 0)."""
+    """Halving check: Do maps from two separate halves of the frames agree?
+    Real structure appears in both (correlation near 1); random noise does not (near 0)."""
     R = rand or _rand(a.shape)
     x, y = a[R:-R, R:-R].ravel(), b[R:-R, R:-R].ravel()
     if x.std() < 1e-12 or y.std() < 1e-12:
@@ -377,8 +377,8 @@ def zuverlaessigkeit(a, b, rand=None):
 
 
 def _lies_bilder(video, von, bis, ausschnitt, n, groesse):
-    """n gleichmaessig verteilte Bilder aus [von, bis], auf groesse=(breite, hoehe) gebracht (BGR, float32).
-    Ein Sprung, dann fortlaufend gelesen (jeder Sprung kostet bei langen GOPs viel)."""
+    """n evenly distributed frames from [von, bis], resized to size=(width, height) (BGR, float32).
+    Seek once, then read continuously (every seek is costly for long GOPs)."""
     cap, fps, anzahl = oeffne_video(video, bis)
     ende = bis if bis is not None else anzahl / fps
     nummern = sorted({int(t * fps) for t in np.linspace(von, max(von, ende - 1.0 / fps), n)})
@@ -402,8 +402,8 @@ def _lies_bilder(video, von, bis, ausschnitt, n, groesse):
 
 
 def textur_karte(video, von, bis, ausschnitt=None):
-    """Wo das Einzelbild viele Kanten hat (Gradientenenergie, geglaettet). Bewegt sich das Rauschen als Ganzes, folgen die
-    Wechsel-Karten diesem Kantenmuster -- das ist dann keine versteckte Form, sondern nur das Rauschbild selbst."""
+    """Where a single frame has many edges (smoothed gradient energy). If the noise moves as a whole, the flicker
+    maps follow this edge pattern -- in that case it is not a hidden shape, but just the noise image itself."""
     cap, fps, n = oeffne_video(video, bis)
     mitte = (von + (bis if bis is not None else n / fps)) / 2
     zum_bild(cap, int(mitte * fps))
@@ -420,14 +420,14 @@ def textur_karte(video, von, bis, ausschnitt=None):
 
 
 def sichtbarkeit(video, maske, von, bis, ausschnitt=None, n=5, karte=None):
-    """Ist die gefundene Flaeche schon im Einzelbild zu sehen? Bei einer versteckten Form nicht: Das Bild ist innen wie
-    aussen dasselbe Rauschen. Gibt (z, kante, korr, korn) zurueck, Median aus n Bildern:
-      z      groesster Unterschied zwischen innen und aussen in Streuungen (Effektstaerke) ueber diese Merkmale:
-             Helligkeit je Farbkanal (leicht geglaettet), Feinkontrast (lokale Streuung) und Kantenstaerke
-      kante  Kantenstaerke am Rand der Flaeche geteilt durch die Kantenstaerke im Rest des Bildes (1 = keine Kante)
-      korr   groesste |Korrelation| der Karte mit Bildmerkmalen des Einzelbilds (Helligkeit, Feinkontrast, Kantenstaerke,
-             geglaettet): bei versteckter Form nahe 0, in normalen Videos folgt die Karte dem sichtbaren Bild
-      korn   Anteil der 16x16-Bloecke mit deutlichem Feinkontrast (Rauschen ueberall = nahe 1, glatte Bilder niedriger)"""
+    """Is the found area already visible in a single frame? It is not for a hidden shape: inside and outside look like
+    the same noise. Returns (z, edge, corr, grain), the median across n frames:
+      z      greatest difference between inside and outside in deviations (effect size) across these features:
+             brightness per color channel (slightly smoothed), fine contrast (local deviation), and edge strength
+      edge   edge strength around the shape divided by edge strength in the rest of the image (1 = no edge)
+      corr   greatest absolute correlation of the map with single-frame image features (brightness, fine contrast,
+             edge strength, smoothed): near 0 for a hidden shape; follows the visible image in normal videos
+      grain  fraction of 16x16 blocks with clear fine contrast (noise everywhere is near 1; smooth images are lower)"""
     h, b = maske.shape
     R = _rand(maske.shape)
     innen = np.zeros_like(maske)
@@ -467,14 +467,14 @@ def sichtbarkeit(video, maske, von, bis, ausschnitt=None, n=5, karte=None):
 
 
 def _kandidaten(video, ordner, von, bis, max_paare, ausschnitt, fein, breite_max=720, max_bilder=300):
-    """Alle zulaessigen Karten eines Werkzeuglaufs: dict name -> (karte, zuverlaessigkeit, kontrast)."""
+    """All permissible maps from one tool run: dict name -> (map, reliability, contrast)."""
     b = bewegungsbild(video, ordner, ausschnitt=ausschnitt, von=von, bis=bis, max_paare=max_paare, breite_max=breite_max,
                       fenster=0, roh=True, fein=fein)
     w = wechselbild(video, ordner, ausschnitt=ausschnitt, von=von, bis=bis, max_bilder=max_bilder, fein=fein,
                     breite_max=breite_max if breite_max < 720 else None)
     if not b or not w or "roh_a" not in b or "roh_a" not in w:
         return None
-    med = (float(np.median(b["roh"]["fx"])), float(np.median(b["roh"]["fy"])))   # Hauptbewegung = Hintergrund
+    med = (float(np.median(b["roh"]["fx"])), float(np.median(b["roh"]["fy"])))   # Main motion = background
     voll = _karten(b["roh"]["fx"], b["roh"]["fy"], b["roh"]["stetig"], w["roh"], med)
     ha = _karten(b["roh_a"]["fx"], b["roh_a"]["fy"], b["roh_a"]["stetig"], w["roh_a"], med)
     hb = _karten(b["roh_b"]["fx"], b["roh_b"]["fy"], b["roh_b"]["stetig"], w["roh_b"], med)
@@ -484,21 +484,21 @@ def _kandidaten(video, ordner, von, bis, max_paare, ausschnitt, fein, breite_max
         R = _rand(voll[name].shape)
         innen = voll[name][R:-R, R:-R]
         if np.percentile(innen, 99) - np.percentile(innen, 1) < MIN_AUSSCHLAG[name.split("_")[0]]:
-            continue                     # praktisch flache Karte (z. B. Standbild): kein Signal, nur Zahlenrauschen
+            continue                     # practically flat map (for example a still): no signal, only numeric noise
         if name in ("wechsel_rate", "wechsel_zwei") and textur is not None:
             tx = cv2.resize(textur, (voll[name].shape[1], voll[name].shape[0]), interpolation=cv2.INTER_AREA)
             if zuverlaessigkeit(voll[name], tx) > 0.5:
-                continue                 # Karte folgt nur dem Kantenmuster des (als Ganzes bewegten) Rauschens
+                continue                 # map follows only the edge pattern of the noise as it moves as a whole
         aus[name] = (voll[name], zuverlaessigkeit(ha[name], hb[name]), kontrast(innen.copy()))
     return aus
 
 
 def finde_maske(video, ordner, von=0.0, bis=None, max_paare=240, ausschnitt=None, schnell=False):
-    """Probiert alle Karten des Werkzeugs, ohne Wissen ueber die Versteck-Art, und nimmt die zuverlaessigste:
-    Karten aus gerade/ungeraden Bildpaaren bzw. erster/zweiter Haelfte der Bilder werden verglichen (Korrelation).
-    Jede Karte gibt es normal und "fein" (weniger Glaettung, fuer duenne Teile); fein gilt, wenn es noch zuverlaessig ist.
-    schnell=True: nur normal, auf 480 px Breite verkleinert, wenige Bildpaare (Vorpruefung).
-    Gibt (maske, karte_name, zuverlaessigkeit, karte_bild, kontrast, kandidaten) zurueck oder None."""
+    """Tries every map produced by the tool without prior knowledge of the hiding type and takes the most reliable:
+    Maps from even/odd frame pairs or the first/second halves of the frames are compared (correlation).
+    Each map exists in normal and "fine" form (less smoothing, for thin parts); fine wins if it remains reliable.
+    schnell=True: normal only, resized to 480 px wide, with few frame pairs (precheck).
+    Returns (mask, map_name, reliability, map_image, contrast, candidates) or None."""
     if schnell:
         grob = _kandidaten(video, ordner, von, bis, 12, ausschnitt, False, breite_max=480, max_bilder=24)
         fein = grob
@@ -518,8 +518,8 @@ def finde_maske(video, ordner, von=0.0, bis=None, max_paare=240, ausschnitt=None
     beste = None
     if kand:
         rmax = max(k[2] for k in kand)
-        # unter den (nahezu) gleich zuverlaessigen Karten gewinnt die mit dem groessten Kontrast
-        # (eine Randlinie ist ebenfalls zuverlaessig, hat aber wenig Kontrast)
+        # Among nearly equally reliable maps, the one with the greatest contrast wins
+        # (a border line can be equally reliable but has little contrast)
         beste = max((k for k in kand if k[2] >= rmax - 0.1), key=lambda k: k[3])
     if beste is None:
         return np.zeros((64, 64), bool), "keine", 0.0, np.zeros((64, 64), np.float32), 0.0, kand
@@ -528,13 +528,13 @@ def finde_maske(video, ordner, von=0.0, bis=None, max_paare=240, ausschnitt=None
 
 
 def versteckt(video, ordner, von=0.0, bis=None, ausschnitt=None, schnell=False, max_paare=240):
-    """Steckt in diesem Videoabschnitt eine Form, die nur in der Bewegung oder im Flimmern sichtbar ist?
+    """Does this video segment contain a shape visible only through motion or flicker?
 
-    Urteil "wahrscheinlich" nur, wenn (1) die verlaesslichste Karte die Halbierungsprobe besteht (>= 0,5), (2) ihre Flaeche
-    1 bis 70 % des Bildes ist und (3) die Flaeche im Einzelbild NICHT zu sehen ist (kein Hell-/Farbunterschied, keine Kante
-    gegen das Umfeld). Normale Videos scheitern an (3): Dort ist das Bewegte ja sichtbar.
-    Gibt dict zurueck: versteckt (bool), karte, zuverlaessigkeit, flaeche, kontrast, sicht_z, sicht_kante, grund,
-    maske, karte_bild, kandidaten, karte_datei (nur wenn wahrscheinlich: PNG in ordner); None bei Fehlschlag."""
+    Judgement is "probable" only if (1) the most reliable map passes the halving check (>= 0.5), (2) its area
+    is 1 to 70 percent of the image, and (3) the area is NOT visible in a single frame (no brightness/color difference
+    or edge against the surroundings). Normal videos fail (3): the moving part is already visible.
+    Returns a dict: versteckt (bool), karte, zuverlaessigkeit, flaeche, kontrast, sicht_z, sicht_kante, grund,
+    maske, karte_bild, kandidaten, karte_datei (only if probable: PNG in ordner); None on failure."""
     r = finde_maske(video, ordner, von, bis, max_paare, ausschnitt, schnell)
     if r is None:
         return None
@@ -571,9 +571,9 @@ def _ausschnitt(text):
     try:
         x, y, b, h = map(int, text.split(","))
     except ValueError:
-        raise argparse.ArgumentTypeError("vier ganze Zahlen x,y,b,h erwartet") from None
+        raise argparse.ArgumentTypeError("expected four integers x,y,width,height") from None
     if x < 0 or y < 0 or b <= 0 or h <= 0:
-        raise argparse.ArgumentTypeError("x,y muessen >= 0 und b,h > 0 sein")
+        raise argparse.ArgumentTypeError("x,y must be >= 0 and width,height > 0")
     return x, y, b, h
 
 
@@ -588,15 +588,15 @@ def main(argv=None):
     parser.add_argument("--verlauf", action="store_true", help="show short time windows side by side")
     args = parser.parse_args(argv)
     if not os.path.isfile(args.video):
-        parser.error("Videodatei nicht gefunden")
+        parser.error("video file not found")
     if not math.isfinite(args.von) or args.von < 0 or (
         args.bis is not None and (not math.isfinite(args.bis) or args.bis <= args.von)
     ):
-        parser.error("ungueltiger Zeitraum: 0 <= von < bis erwartet")
+        parser.error("invalid time range: expected 0 <= --von < --bis")
     cap = cv2.VideoCapture(args.video)
     try:
         if not cap.isOpened():
-            parser.error("Videodatei kann nicht geoeffnet werden")
+            parser.error("video file could not be opened")
         breite = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         hoehe = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -604,9 +604,9 @@ def main(argv=None):
         if args.ausschnitt:
             x, y, b, h = args.ausschnitt
             if x + b > breite or y + h > hoehe:
-                parser.error("Ausschnitt liegt ausserhalb des Bildes")
+                parser.error("crop lies outside the frame")
         if bilder > 0 and int(args.von * fps) >= bilder:
-            parser.error("Startzeit liegt ausserhalb des Videos")
+            parser.error("start time lies outside the video")
     finally:
         cap.release()
     if args.verlauf:
