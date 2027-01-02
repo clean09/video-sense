@@ -43,6 +43,23 @@ class OptionsTest(unittest.TestCase):
         self.assertTrue(german.erlaube_lang)
         self.assertEqual(english, german)
 
+    def test_output_file_exits_with_one_clear_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "clip.mp4"
+            clip.touch()
+            output = Path(tmp) / "existing.txt"
+            output.write_text("keep me", encoding="utf-8")
+            argv = ["erleben.py", str(clip), "--out", str(output), "--measure-only"]
+            with mock.patch.object(sys, "argv", argv), \
+                    mock.patch.dict(sys.modules, {"kapitel": mock.Mock()}), \
+                    mock.patch.object(erleben, "ffmpeg_problem", return_value=None), \
+                    mock.patch.object(erleben, "_hat_videospur") as probe:
+                with self.assertRaises(SystemExit) as ctx:
+                    erleben.main()
+            self.assertEqual(ctx.exception.code, "--out must be a folder")
+            probe.assert_not_called()
+            self.assertEqual(output.read_text(encoding="utf-8"), "keep me")
+
 
 class FailedDownloadTest(unittest.TestCase):
     def test_failed_download_exits_cleanly_and_removes_empty_folder(self):
