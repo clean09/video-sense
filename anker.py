@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """anker.py - gemessene Fakten (Anker) und Bilder zu einem Video.
 
-Aufruf:  python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music] [--erlaube-lang]
+Aufruf:  python anker.py <video> <ausgabeordner> [--ohne-sprache|--no-speech] [--ohne-klang|--no-listening] [--ohne-musik|--no-music] [--erlaube-lang|--allow-long]
 Import:  from anker import analysiere; d = analysiere(video, ausgabeordner, sprache=True, klang=True, musik=True, erlaube_lang=False)
 
 Schreibt anker.json, zeitachse.png, streifen/, uebergaenge/, spuren/ in den Ausgabeordner.
@@ -1286,20 +1286,40 @@ def _messe(video, ausgabeordner, info, bild_analyse, sprache, klang, musik):
     return ergebnis
 
 
+SCHALTER = {
+    "--ohne-sprache": ("sprache", False),
+    "--no-speech": ("sprache", False),
+    "--ohne-klang": ("klang", False),
+    "--no-listening": ("klang", False),
+    "--ohne-musik": ("musik", False),
+    "--no-music": ("musik", False),
+    "--erlaube-lang": ("erlaube_lang", True),
+    "--allow-long": ("erlaube_lang", True),
+}
+
+
 def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
-    sprache = "--ohne-sprache" not in argv
+    optionen = {"sprache": True, "klang": True, "musik": True, "erlaube_lang": False}
+    args = []
+    for a in argv[1:]:
+        if a.startswith("--"):
+            if a not in SCHALTER:
+                print("Unbekannter Schalter: %s" % a, file=sys.stderr)
+                return 2
+            name, wert = SCHALTER[a]
+            optionen[name] = wert
+        else:
+            args.append(a)
     if len(args) != 2:
-        print("Aufruf: python anker.py <video> <ausgabeordner> [--ohne-sprache] [--ohne-klang] [--ohne-musik|--no-music] [--erlaube-lang]", file=sys.stderr)
+        print("Aufruf: python anker.py <video> <ausgabeordner> [--ohne-sprache|--no-speech] [--ohne-klang|--no-listening] [--ohne-musik|--no-music] [--erlaube-lang|--allow-long]", file=sys.stderr)
         return 2
     problem = ffmpeg_problem()
     if problem:
         print(problem, file=sys.stderr)
         return 1
     try:
-        d = analysiere(args[0], args[1], sprache=sprache, klang="--ohne-klang" not in argv,
-                      musik="--ohne-musik" not in argv and "--no-music" not in argv,
-                      erlaube_lang="--erlaube-lang" in argv)
+        d = analysiere(args[0], args[1], sprache=optionen["sprache"], klang=optionen["klang"],
+                      musik=optionen["musik"], erlaube_lang=optionen["erlaube_lang"])
     except FileNotFoundError as e:
         print("Fehler: %s" % e, file=sys.stderr)
         return 1

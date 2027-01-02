@@ -274,8 +274,47 @@ def pruefe_lange_videos():
             pruefe("Zu langes Video: CLI mit --erlaube-lang laeuft", rc == 0, str(rc))
 
 
+def pruefe_schalter():
+    import contextlib
+    import io
+
+    def lauf(argv):
+        gesehen = {}
+
+        def fake_analysiere(video, aus, **kwargs):
+            gesehen.update(kwargs)
+            return {"_laufzeit_s": 0.1, "szenen": [], "schnitte": []}
+
+        fehler = io.StringIO()
+        with patch.object(anker, "analysiere", fake_analysiere), \
+                patch.object(anker, "ffmpeg_problem", return_value=None), \
+                contextlib.redirect_stderr(fehler):
+            rc = anker.main(["anker.py", "clip.mp4", "out", *argv])
+        return rc, gesehen, fehler.getvalue()
+
+    rc, args, _ = lauf(["--no-speech", "--no-listening", "--allow-long"])
+    pruefe("Schalter englisch: --no-speech --no-listening --allow-long",
+           rc == 0 and args == {"sprache": False, "klang": False, "musik": True, "erlaube_lang": True}, str(args))
+    rc, args, _ = lauf(["--ohne-sprache", "--ohne-klang", "--erlaube-lang"])
+    pruefe("Schalter deutsch: --ohne-sprache --ohne-klang --erlaube-lang",
+           rc == 0 and args == {"sprache": False, "klang": False, "musik": True, "erlaube_lang": True}, str(args))
+    rc, args, _ = lauf(["--no-music"])
+    pruefe("Schalter --no-music", rc == 0 and args["musik"] is False, str(args))
+    rc, args, fehler = lauf(["--gibt-es-nicht"])
+    pruefe("Unbekannter Schalter wird gemeldet",
+           rc == 2 and "Unbekannter Schalter" in fehler and "--gibt-es-nicht" in fehler,
+           "%s %s" % (rc, fehler.strip()))
+    fehler = io.StringIO()
+    with contextlib.redirect_stderr(fehler):
+        rc = anker.main(["anker.py"])
+    hilfe = fehler.getvalue()
+    pruefe("Hilfe nennt englische Schalter",
+           rc == 2 and "--no-speech" in hilfe and "--no-listening" in hilfe and "--allow-long" in hilfe, hilfe.strip())
+
+
 def main():
     os.makedirs(AUS, exist_ok=True)
+    pruefe_schalter()
     pruefe_kamerafluss()
     pruefe_standbild_rhythmus()
     pruefe_lange_videos()
