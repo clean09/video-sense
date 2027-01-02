@@ -5,7 +5,9 @@
     python scripts/export.py <output folder> --format edl
 
 CSV reads <output folder>/anker.json and writes <output folder>/ereignisse.csv with
-one row per event, sorted by time: type (cut or beat), seconds, frame.
+one row per event, sorted by time: type (cut or beat), seconds, frame. Like the EDL,
+CSV uses the exact rate mapped back from rounded NTSC values (24000/1001,
+30000/1001, 60000/1001) so exported frame numbers agree between both formats.
 
 EDL writes <output folder>/schnitte.edl with one event per scene, for Premiere Pro
 and DaVinci Resolve. Timecode is HH:MM:SS:FF on a whole-number frame base
@@ -72,9 +74,10 @@ def lies_messungen(ordner):
 
 def ereignisse(cuts, beats, fps):
     """All events as (type, seconds, frame), sorted by time."""
+    rate = echte_fps(fps) if fps else None
     zeilen = [("cut", t) for t in cuts] + [("beat", t) for t in beats]
     zeilen.sort(key=lambda z: z[1])
-    return [(typ, t, int(round(t * fps)) if fps else "") for typ, t in zeilen]
+    return [(typ, t, int(round(t * rate)) if rate else "") for typ, t in zeilen]
 
 
 def echte_fps(fps):

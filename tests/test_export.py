@@ -309,6 +309,28 @@ class ExportEdlTest(unittest.TestCase):
             self.assertIn(key, helper)
             self.assertNotIn(key, rest)
 
+    def test_csv_frame_numbers_match_edl_at_ntsc_rates(self):
+        # The stored rates are rounded to two decimals. CSV must use the exact
+        # NTSC rate like the EDL, or the two exports drift apart over an hour.
+        cases = (
+            (23.98, 24, 86290, "00:59:55:10"),
+            (29.97, 30, 107862, "00:59:55:12"),
+            (59.94, 60, 215724, "00:59:55:24"),
+            (25, 25, 89975, "00:59:59:00"),
+            (30, 30, 107970, "00:59:59:00"),
+        )
+        for fps, basis, expected_frame, expected_tc in cases:
+            with self.subTest(fps=fps), tempfile.TemporaryDirectory() as tmp:
+                schreibe(tmp, {"video": {"fps": fps}, "schnitte": [3599.0],
+                               "szenen": szenen(0.0, 3599.0)})
+                rows = lese(export.exportiere(tmp, "csv"))
+                self.assertEqual(rows, [["type", "seconds", "frame"], ["cut", "3599.0", str(expected_frame)]])
+                event = edl_ereignisse(edl_text(tmp))[0]
+                self.assertEqual(event[1], expected_tc)
+                hh, mm, ss, ff = (int(part) for part in event[1].split(":"))
+                edl_frame = ((hh * 3600 + mm * 60 + ss) * basis) + ff
+                self.assertEqual(edl_frame, int(rows[1][2]))
+
 
 if __name__ == "__main__":
     unittest.main()
